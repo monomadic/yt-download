@@ -53,12 +53,17 @@ All 1,701 decoded frames matched after finalisation and after kill/resume. This 
 - [ ] Test pause, relocation across network volumes, fresh-machine resume and reauthentication. Verify FFmpeg, mpv, VLC, QuickTime where supported and Switchblade. Document reopen behaviour.
 - [ ] Benchmark against a single connection on identical footage and network conditions before tuning.
 
-## 4. App and automation
+## 4. App and archive
 
 - [ ] Persist a multi-job queue atomically. Implement pause, resume, cancel, retry, collision protection and independent post-processing failures.
+- [ ] Query yt-dlp through a Python helper for the effective archive path. Test configuration overrides, disabled archives and standalone binaries without an importable module. Limit JSON output to the archive setting.
 - [ ] Use the configured yt-dlp archive directly. Test external additions, legacy IDs, locked append, disabled archives, offline cloud storage, failures and explicit redownload with isolated fixtures.
-- [ ] Parse and validate rules.toml. Test precedence, source versus output formats, path safety, reload errors and explain output.
-- [ ] Queue hardware HEVC MP4 conversion, remux, Frontload checks and local script hooks. Preserve originals on failure and avoid duplicate actions on restart.
-- [ ] Build Figleaf queue, inspector, shortcuts, preview and rules menu. Exercise controls headlessly and inspect fresh offscreen captures.
+- [ ] Build Figleaf queue, inspector, shortcuts and preview. Exercise controls headlessly and inspect fresh offscreen captures.
 - [ ] Add Chrome native messaging, profile selection and duplicate feedback. Test isolated browser authentication, extension identity and credential redaction.
 - [ ] Explore Switchblade availability display and seek priority, Bonbon resume action and progressive MP4.
+
+## Later release — YAML rules and automation
+
+- [ ] Parse and validate `~/.config/yt-download/rules.yaml`. Test precedence, source versus output formats, path safety, reload errors and explain output.
+- [ ] Queue hardware HEVC MP4 conversion, remux, Frontload checks and local script hooks. Preserve originals on failure and avoid duplicate actions on restart.
+- [ ] Add Edit, Reveal and Reload actions and matched rules in the inspector. Verify offscreen.

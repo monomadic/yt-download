@@ -13,7 +13,7 @@ A Chrome extension talks to an extension-ID-restricted native messaging helper. 
 - yt-dlp resolves metadata, formats, manifests and request context via JSON simulation. Keep it independently updatable. Prevent extraction from writing downloads, sidecars or archive entries. Select formats in Rust. Refresh expired URLs by re-extracting.
 - Rust owns scheduling, HTTP ranges and finite HLS/DASH segments. No yt-dlp temporary download workflow. A small atomically replaced local queue file tracks jobs. Resume positions come from media. Live streams are outside the first release.
 - Frontload owns container writing, padding, indexes and durable integrity. Keep site-specific data in yt-download. Start with MKV. Evaluate progressive MP4 separately.
-- The only history is the configured yt-dlp download archive. No SQLite or mirrored history. Resolve effective configuration and paths. Check current and legacy IDs, refresh after external edits and offer Download Again. Recheck under compatible locking and append the canonical ID once after the original is finalised and verified. On failure retry recording independently. Cloud sync cannot guarantee simultaneous cross-machine locking. An archive hit proves neither location nor quality. Respect disabled archives.
+- The only history is the configured yt-dlp download archive. No SQLite or mirrored history. Use a small Python helper in the selected yt-dlp environment to call `yt_dlp.parse_options()` with the same working directory and configuration arguments as the job. Return only the effective `download_archive` setting as JSON. Refresh on configuration changes. Distinguish a disabled archive from an unavailable helper, including standalone installations. Check current and legacy IDs, refresh after external edits and offer Download Again. Recheck under compatible locking and append the canonical ID once after the original is finalised and verified. On failure retry recording independently. Cloud sync cannot guarantee simultaneous cross-machine locking. An archive hit proves neither location nor quality. Respect disabled archives.
 
 ## Transfer and recovery
 
@@ -29,42 +29,40 @@ Extend the Matroska writer to reserve recovery space alongside front Cues and ta
 
 Add optional general-purpose BLAKE3 integrity. Specify canonical per-track encoded payload order, framing, track identification and codec configuration coverage. Exclude mutable tags, indexes and padding. Target 4 MiB logical leaves (8 KiB of digests per GiB) and a root. Hash during writing, resume at a leaf boundary and verify incrementally. Test ordinary edits, lossless remux, changed payloads and truncation. Distinguish unsupported, absent and damaged records. Provide hash and verify-hash APIs and CLI including recursive verification. Recompute for transcodes. This detects corruption without authenticating publishers. Explore MP4/MOV storage after MKV.
 
-## Rules
+## Rules and automation in a later release
 
-Use ~/.config/yt-download/rules.toml. Offer Edit, Reveal and Reload, show matched actions in the inspector and support a headless explain command. Keep the last valid configuration on reload errors and report line numbers.
+Defer the rules engine, conversion actions, scripts and related UI. The initial build needs no YAML dependency. The proposed file is `~/.config/yt-download/rules.yaml`. Offer Edit, Reveal and Reload, show matched actions in the inspector and support a headless explain command. Keep the last valid configuration on reload errors and report line numbers.
 
-```toml
-[defaults]
-directory = "~/Downloads"
-container = "mkv"
-connections = 6
-integrity = true
+```yaml
+defaults:
+  directory: "~/Downloads"
+  container: mkv
+  connections: 6
+  integrity: true
 
-[[rules]]
-name = "YouTube channels"
-[rules.match]
-domain = ["youtube.com", "youtu.be"]
-[rules.download]
-directory = "~/Movies/YouTube/{channel}"
-filename = "{upload_date} - {title}"
+rules:
+  - name: YouTube channels
+    match:
+      domain: [youtube.com, youtu.be]
+    download:
+      directory: "~/Movies/YouTube/{channel}"
+      filename: "{upload_date} - {title}"
 
-[[rules]]
-name = "WebM to HEVC"
-[rules.match]
-source_container = "webm"
-[rules.convert]
-container = "mp4"
-video = "hevc"
-audio = "aac"
-hardware = true
-keep_original = true
+  - name: WebM to HEVC
+    match:
+      source_container: webm
+    convert:
+      container: mp4
+      video: hevc
+      audio: aac
+      hardware: true
+      keep_original: true
 
-[[rules]]
-name = "Import"
-[rules.match]
-domain = ["vimeo.com"]
-[rules.complete]
-command = ["~/.config/yt-download/import.sh", "{filepath}"]
+  - name: Import
+    match:
+      domain: [vimeo.com]
+    complete:
+      command: ["~/.config/yt-download/import.sh", "{filepath}"]
 ```
 
 Match host or subdomain on label boundaries, extractor, size, codecs, source and output container separately. Require all conditions, allow alternatives within lists. Apply defaults then matching rules in file order, later fields win, explicit overrides last. Freeze each job's plan. Sanitise path substitutions and pass arguments directly without shell evaluation. Only local trusted configuration defines scripts.
