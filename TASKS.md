@@ -6,17 +6,19 @@ See [PROPOSAL.md](PROPOSAL.md) for the product and ownership boundaries. Checked
 
 - [x] Resolve a local HTTP MKV through installed yt-dlp in simulation mode with user config isolated.
 - [x] Fetch 256 KiB ranges using six worker slots and a bounded twelve-chunk rolling window. Force a delayed range and check ordered output.
-- [x] Store two alternating checksummed records in existing zero-filled front Void space. Record URL, size, committed length, 4 KiB overlap digest and BLAKE3 chunk hashes.
+- [x] Create dedicated front recovery space with Frontload. Store two alternating records with URL, size, source and output cursors, 4 KiB overlap digest and a rolling BLAKE3 prefix digest.
 - [x] Decode audio and video from partial files at 10%, 25% and 75% targets.
 - [x] Move a partial, corrupt its newest checkpoint, append junk and recover from the previous checkpoint. Reject local corruption and altered source overlap.
 - [x] Kill a live process after its first checkpoint and resume in another process.
 - [x] Finalise to a separate file through Frontload's verified MKV copy, check policy and compare decoded frames with the source.
-- [ ] Test malformed ranges, short reads, timeouts, disk exhaustion, both slots damaged, interrupted initial creation and concurrent opens. Enforce exclusive writer ownership.
-- [ ] Compare every encoded packet to the original fixture independently. Measure startup, memory, throughput and redundant bytes.
+- [x] Refuse competing writer locks, incomplete finalisation and two damaged recovery slots.
+- [ ] Test malformed ranges, short reads, timeouts, disk exhaustion and interrupted initial creation.
+- [x] Compare FFprobe packet stream IDs, presentation timestamps, lengths and SHA-256 digests for partial prefixes and final files.
+- [ ] Measure startup, memory, throughput and redundant bytes.
 
 ### Reproduce
 
-Use sibling ../frontload, Cargo, Python 3, yt-dlp and FFmpeg with libx264. The test binds an ephemeral loopback port, generates 24 seconds of test video and silent AAC, and cleans its temporary directory.
+Use sibling ../frontload at d786ab5 or later, Cargo, Python 3, yt-dlp, ffprobe and FFmpeg with libx264. The test binds an ephemeral loopback port, generates 24 seconds of test video and silent AAC, and cleans its temporary directory.
 
 ```sh
 cargo build --locked
@@ -24,26 +26,28 @@ python3 tests/portable.py
 cargo clippy --locked -- -D warnings
 ```
 
-The CLI supports only http://127.0.0.1:PORT/media.mkv fixtures from 256 KiB through 50 MiB with a sufficiently large zero-filled front Void and an existing index. Start with `yt-download start URL FILE PERCENT`, continue with `yt-download resume FILE`, then use `yt-download finish FILE OUTPUT`. The first chunk is mandatory and targets round up to whole chunks. Each checkpoint covers raw source ranges, possibly ending mid-cluster. Recovery rehashes the full prefix. Keep partials away from tag editors that reuse Void space. The final copy has no guaranteed permanent integrity record.
+The CLI accepts only http://127.0.0.1:PORT/media.mkv fixtures. Start with `yt-download start URL FILE PERCENT`, continue with `yt-download resume FILE`, then use `yt-download finish FILE OUTPUT`. The destination must be new. Finish seals the input and makes a separate indexed copy, so allow room for both. Version 2 does not resume version 1 test files.
 
-Observed in the first full run with yt-dlp and process termination:
+The source must be a single finite Segment with Info, Tracks and the first Cluster header in the first 256 KiB. No preallocated space is needed. Unknown-length elements, Segment checksums and explicit Cluster Position fields are unsupported. The rolling window fetches whole ranges up to the target. Only complete elements reach disk. The unfinished element buffer has a 16 MiB limit. Resume rehashes the output prefix and refetches the source overlap. The old 50 MiB limit is gone, but large jobs remain untested. Avoid editing partials because tag editors can reuse Void space.
 
-| Target | Committed bytes | Decoded video frames | Decoded audio frames |
-|---|---:|---:|---:|
-| 10% | 786432 | 72 | 137 |
-| 25% | 1835008 | 160 | 309 |
-| 75% | 5505024 | 455 | 885 |
+Measured at each target with two 24-second fixtures. Frame counts are video / audio.
 
-All 1,701 decoded frames matched after finalisation and after kill/resume. This tests FFmpeg opening a static prefix on one Mac. A growing file, real site, independent computer and native playback remain unverified.
+| Target | Ordinary MKV bytes | Frames | Pre-padded MKV bytes | Frames |
+|---|---:|---:|---:|---:|
+| 10% | 742244 | 72 / 136 | 807780 | 72 / 136 |
+| 25% | 1731049 | 156 / 300 | 1796585 | 156 / 300 |
+| 75% | 5159939 | 432 / 839 | 5384134 | 444 / 863 |
+
+Every partial produced an exact packet prefix. All 1,701 decoded frames matched after finalisation and after kill/resume for both fixtures. This tests FFmpeg opening static prefixes on one Mac. A continuously growing file, real site, independent computer and native playback remain unverified.
 
 ## 2. Frontload changes in ../frontload
 
-- [ ] Audit the Matroska muxer and reserve_for. Add a writer that creates its own front space for recovery, Cues and editable tags, even for unknown duration.
-- [ ] Expose flush-to-complete-cluster, opaque dual-slot checkpoint, restore and append APIs. Persist track timing and source cursors. Protect incomplete files from edits, test torn writes and bound untrusted record sizes.
+- [x] Integrate mkv::progressive for already muxed sources. Insert an opaque recovery Void, checkpoint complete elements, seal unknown Segment size and rebuild indexes via copy. Test torn records and split boundaries.
+- [ ] Extend the frame muxer for independently arriving tracks and unknown duration. Persist track timing and source cursors. Protect incomplete files from edits.
 - [ ] Finish in place where possible. Set duration and Segment size, publish Cues and SeekHead, retire recovery slots and preserve provenance and spare room. Test overflow and interruption.
 - [ ] Specify permanent BLAKE3 records separately from download checkpoints. Define per-track framing, leaf boundaries, root and codec coverage with versioned test vectors.
 - [ ] Implement streaming hash, resumed hashing, corruption localisation, verify-hash and recursive CLI. Test tag edits, index moves, remux, truncation and transcode. Cover MKV first, then MP4/MOV.
-- [ ] Replace the experimental Void and second-copy path in yt-download with the shared APIs.
+- [ ] Migrate finalisation from the verified copy fallback to the in-place writer once available.
 
 ## 3. Native sources and scheduling
 

@@ -10,7 +10,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "2", default-features = false }
 frontload = { path = "../frontload/crates/frontload" }
-frontload-containers = { path = "../frontload/crates/media", default-features = false, features = ["matroska"] }
 
 [profile.dev]
 debug = 0

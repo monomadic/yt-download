@@ -1,20 +1,17 @@
-//! Loopback experiment for a pre-indexed MKV with front padding.
+//! Loopback experiment for finite MKVs with complete-cluster checkpoints.
 use anyhow::{Context, Result, bail, ensure};
-use frontload_containers::matroska::{
-    ebml::{read_id, read_size},
-    element_ids::{CLUSTER, EBML, SEGMENT, VOID},
-};
+use frontload::mkv::progressive::{self, Slots};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{Read, Write},
     path::Path,
     time::Duration,
 };
 
 const CHUNK: u64 = 256 * 1024;
-const SLOT: usize = 16384;
+const MAX_ELEMENT: usize = 16 * 1024 * 1024;
 const WORKERS: u64 = 6;
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -24,89 +21,122 @@ struct Record {
     total: u64,
     committed: u64,
     overlap: String,
-    hashes: Vec<String>,
+    output: u64,
+    prefix: String,
 }
 
-// Only touch a real top-level Void. Never scan payload bytes for a marker.
-fn slots(data: &[u8]) -> Result<usize> {
-    let mut pos = 0;
-    let mut segment = false;
-    while pos < data.len() {
-        let (id, n) = read_id(&data[pos..]).context("invalid EBML ID")?;
-        pos += n;
-        let (size, n) = read_size(&data[pos..]).context("invalid size")?;
-        pos += n;
-        let len = size.known().context("expected finite MKV")? as usize;
-        match id {
-            EBML if !segment => {}
-            SEGMENT if !segment => {
-                segment = true;
-                continue;
-            }
-            VOID if segment && len >= 2 * SLOT && pos + 2 * SLOT <= data.len() => return Ok(pos),
-            CLUSTER => break,
-            _ => ensure!(segment, "invalid MKV header"),
+struct Stream {
+    file: File,
+    slots: Slots,
+    generation: u64,
+    record: Record,
+    hash: blake3::Hasher,
+    buffered: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl Stream {
+    fn start(path: &str, url: String, total: u64, head: Vec<u8>) -> Result<Self> {
+        let header = progressive::prepare(&head, total)?;
+        let mut file = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        file.try_lock()?;
+        file.write_all(&header.bytes)?;
+        let mut hash = blake3::Hasher::new();
+        hash.update(&header.bytes[..header.slots.range().start]);
+        let mut stream = Self {
+            file,
+            slots: header.slots,
+            generation: 0,
+            hash,
+            record: Record {
+                version: 2,
+                url,
+                total,
+                committed: header.consumed as u64,
+                output: header.bytes.len() as u64,
+                overlap: String::new(),
+                prefix: String::new(),
+            },
+            tail: head[..header.consumed].to_vec(),
+            buffered: vec![],
+        };
+        stream.push(&head[header.consumed..])?;
+        if stream.generation == 0 {
+            stream.checkpoint()?
         }
-        pos = pos.checked_add(len).context("overflow")?;
+        Ok(stream)
     }
-    bail!("need 32 KiB of front Void within the first 256 KiB")
-}
 
-fn digest(data: &[u8]) -> String {
-    blake3::hash(data).to_hex().to_string()
-}
-
-fn publish(file: &mut File, base: usize, r: &Record) -> Result<()> {
-    let json = serde_json::to_vec(r)?;
-    ensure!(json.len() <= SLOT - 32, "checkpoint full");
-    let mut buf = [0; SLOT];
-    buf[32..32 + json.len()].copy_from_slice(&json);
-    let hash = blake3::hash(&buf[32..]);
-    buf[..32].copy_from_slice(hash.as_bytes());
-    file.sync_data()?;
-    file.seek(SeekFrom::Start((base + SLOT * (r.hashes.len() % 2)) as u64))?;
-    file.write_all(&buf)?;
-    file.sync_data()?;
-    Ok(())
-}
-
-fn recover(file: &mut File) -> Result<(usize, Record)> {
-    let mut head = vec![0; CHUNK as usize];
-    file.read_exact(&mut head)?;
-    let base = slots(&head)?;
-    let r = head[base..base + 2 * SLOT]
-        .as_chunks::<SLOT>()
-        .0
-        .iter()
-        .filter_map(|slot| {
-            let (hash, json) = slot.split_at(32);
-            if blake3::hash(json).as_bytes() != hash {
-                return None;
-            }
-            let end = json.iter().position(|&b| b == 0).unwrap_or(json.len());
-            serde_json::from_slice::<Record>(&json[..end]).ok()
+    fn recover(path: &str) -> Result<Self> {
+        let mut file = File::options().read(true).write(true).open(path)?;
+        file.try_lock()?;
+        let (slots, generation, json) = Slots::recover(&mut file)?;
+        let record: Record = serde_json::from_slice(&json)?;
+        ensure!(
+            record.version == 2
+                && record.committed > 0
+                && slots.matches(record.committed, record.output, record.total)
+                && generation < u64::MAX,
+            "invalid checkpoint"
+        );
+        let hash = slots.hash_prefix(&mut file, record.output)?;
+        ensure!(
+            hash.finalize().to_hex().as_str() == record.prefix,
+            "damaged prefix"
+        );
+        Ok(Self {
+            file,
+            slots,
+            generation,
+            record,
+            hash,
+            buffered: vec![],
+            tail: vec![],
         })
-        .max_by_key(|r| r.committed)
-        .context("no valid recovery record")?;
-    ensure!(
-        r.version == 1
-            && r.total >= r.committed
-            && r.committed >= CHUNK
-            && r.committed <= file.metadata()?.len()
-            && r.hashes.len() as u64 == r.committed.div_ceil(CHUNK)
-            && (r.committed == r.total || r.committed.is_multiple_of(CHUNK)),
-        "invalid checkpoint"
-    );
-    // The source fixture has zero padding. Hash the original bytes.
-    head[base..base + 2 * SLOT].fill(0);
-    for (i, expected) in r.hashes.iter().enumerate() {
-        let len = (r.committed - i as u64 * CHUNK).min(CHUNK) as usize;
-        if i > 0 {
-            file.read_exact(&mut head[..len])?
-        }
-        ensure!(digest(&head[..len]) == *expected, "damaged chunk {i}");
     }
-    Ok((base, r))
+
+    fn checkpoint(&mut self) -> Result<()> {
+        self.tail.drain(..self.tail.len().saturating_sub(4096));
+        self.record.overlap = blake3::hash(&self.tail).to_hex().to_string();
+        self.record.prefix = self.hash.finalize().to_hex().to_string();
+        self.generation = self
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("generation overflow"))?;
+        self.slots.publish(
+            &mut self.file,
+            self.generation,
+            &serde_json::to_vec(&self.record)?,
+        )?;
+        println!(
+            "committed {} / {}",
+            self.record.committed, self.record.total
+        );
+        Ok(())
+    }
+
+    fn push(&mut self, data: &[u8]) -> Result<()> {
+        self.buffered.extend_from_slice(data);
+        let eof = self.record.committed + self.buffered.len() as u64 == self.record.total;
+        let ready = progressive::batch(&self.buffered, eof)?;
+        if !ready.is_empty() {
+            self.file.write_all(&ready)?;
+            self.hash.update(&ready);
+            self.tail.extend(self.buffered.drain(..ready.len()));
+            self.record.committed += ready.len() as u64;
+            self.record.output += ready.len() as u64;
+            self.checkpoint()?;
+        }
+        ensure!(
+            self.buffered.len() <= MAX_ELEMENT,
+            "element exceeds buffer limit"
+        );
+        Ok(())
+    }
 }
 
 fn fixture_url(url: &str) -> Result<()> {
@@ -167,36 +197,17 @@ fn fetch(agent: &ureq::Agent, url: &str, start: u64, end: u64) -> Result<(Vec<u8
     Ok((data, total))
 }
 
-fn append(file: &mut File, base: usize, r: &mut Record, data: &[u8]) -> Result<()> {
-    file.seek(SeekFrom::Start(r.committed))?;
-    file.write_all(data)?;
-    r.hashes.push(digest(data));
-    r.committed += data.len() as u64;
-    file.seek(SeekFrom::Start(r.committed - 4096))?;
-    let mut tail = [0; 4096];
-    file.read_exact(&mut tail)?;
-    r.overlap = digest(&tail);
-    publish(file, base, r)?;
-    println!("committed {} / {}", r.committed, r.total);
-    Ok(())
-}
-
-fn transfer(
-    agent: &ureq::Agent,
-    file: &mut File,
-    base: usize,
-    r: &mut Record,
-    stop: u64,
-) -> Result<()> {
-    let url = r.url.clone();
-    let total = r.total;
+fn transfer(agent: &ureq::Agent, stream: &mut Stream, stop: u64) -> Result<()> {
+    let url = stream.record.url.clone();
+    let total = stream.record.total;
+    let mut cursor = stream.record.committed + stream.buffered.len() as u64;
     std::thread::scope(|scope| -> Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut next = r.committed;
+        let mut next = cursor;
         let mut pending = BTreeMap::new();
         let mut active = 0;
-        while r.committed < stop {
-            while active < WORKERS && next < stop && next < r.committed + 2 * WORKERS * CHUNK {
+        while cursor < stop {
+            while active < WORKERS && next < stop && next < cursor + 2 * WORKERS * CHUNK {
                 let start = next;
                 next = (next + CHUNK).min(total);
                 let end = next;
@@ -212,8 +223,9 @@ fn transfer(
             let (data, size) = result?;
             ensure!(size == total, "size changed");
             pending.insert(start, data);
-            while let Some(data) = pending.remove(&r.committed) {
-                append(file, base, r, &data)?
+            while let Some(data) = pending.remove(&cursor) {
+                stream.push(&data)?;
+                cursor += data.len() as u64;
             }
         }
         Ok(())
@@ -226,54 +238,41 @@ fn main() -> Result<()> {
         .redirects(0)
         .timeout(Duration::from_secs(10))
         .build();
-    let (mut file, base, mut r, percent) = match args.as_slice() {
+    let (mut stream, percent) = match args.as_slice() {
         [cmd, url, path, p] if cmd == "start" => {
             let percent = p.parse::<u64>()?;
             ensure!((1..=100).contains(&percent), "invalid percentage");
             let url = resolve(url)?;
             let (head, total) = fetch(&agent, &url, 0, CHUNK)?;
-            let base = slots(&head)?;
-            ensure!(
-                base + 2 * SLOT <= head.len() - 4096
-                    && head[base..base + 2 * SLOT].iter().all(|&b| b == 0),
-                "need zero padding"
-            );
-            ensure!(total <= 200 * CHUNK, "fixture limit 50 MiB");
-            let mut file = File::options()
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(path)?;
-            let mut r = Record {
-                version: 1,
-                url,
-                total,
-                committed: 0,
-                overlap: String::new(),
-                hashes: vec![],
-            };
-            append(&mut file, base, &mut r, &head)?;
-            (file, base, r, percent)
+            (Stream::start(path, url, total, head)?, percent)
         }
         [cmd, path] if cmd == "resume" => {
-            let mut file = File::options().read(true).write(true).open(path)?;
-            let (base, r) = recover(&mut file)?;
-            let (tail, total) = fetch(&agent, &r.url, r.committed - 4096, r.committed)?;
+            let mut stream = Stream::recover(path)?;
+            let r = &stream.record;
+            let (tail, total) = fetch(
+                &agent,
+                &r.url,
+                r.committed.saturating_sub(4096),
+                r.committed,
+            )?;
             ensure!(
-                total == r.total && digest(&tail) == r.overlap,
+                total == r.total && blake3::hash(&tail).to_hex().as_str() == r.overlap,
                 "source mismatch"
             );
-            file.set_len(r.committed)?;
-            (file, base, r, 100)
+            stream.tail = tail;
+            stream.file.set_len(r.output)?;
+            (stream, 100)
         }
         [cmd, path, out] if cmd == "finish" => {
-            let (_, r) = recover(&mut File::open(path)?)?;
+            let mut stream = Stream::recover(path)?;
+            let r = &stream.record;
             ensure!(
-                r.committed == r.total && std::fs::metadata(path)?.len() == r.total,
+                r.committed == r.total && std::fs::metadata(path)?.len() == r.output,
                 "incomplete"
             );
             let out = Path::new(out);
             ensure!(!out.try_exists()?, "output exists");
+            stream.slots.seal(&mut stream.file)?;
             frontload::mkv::copy::copy(Path::new(path), out, Default::default())?;
             let report = frontload::check(out)?;
             ensure!(report.ok(), "{report:?}");
@@ -281,6 +280,6 @@ fn main() -> Result<()> {
         }
         _ => bail!("start URL FILE PERCENT | resume FILE | finish FILE OUTPUT"),
     };
-    let stop = r.total * percent / 100;
-    transfer(&agent, &mut file, base, &mut r, stop)
+    let stop = (u128::from(stream.record.total) * u128::from(percent) / 100) as u64;
+    transfer(&agent, &mut stream, stop)
 }

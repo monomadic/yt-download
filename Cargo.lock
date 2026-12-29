@@ -150,6 +150,7 @@ dependencies = [
 name = "frontload"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "fastmkv",
  "frontload-containers",
  "moover",
@@ -824,7 +825,6 @@ dependencies = [
  "anyhow",
  "blake3",
  "frontload",
- "frontload-containers",
  "serde",
  "serde_json",
  "ureq",
