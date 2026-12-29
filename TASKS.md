@@ -63,11 +63,41 @@ Finish uses Frontload repair without salvage and a separate indexed copy. Allow 
 
 - [x] Integrate mkv::progressive for already muxed sources. Insert an opaque recovery Void, checkpoint complete elements, seal unknown Segment size and rebuild indexes via copy. Test torn records and split boundaries.
 - [x] Extend the frame muxer for independently arriving tracks and unknown duration. Persist track timing and source cursors.
-- [ ] Protect incomplete files from edits.
+- [x] Frontload provides owner and schema checks, verified checkpoint boundaries and bounded recovery pages. See [shared recovery tasks](../frontload/TASKS.md#portable-recovery-shared-by-abner-and-yt-download).
+- [ ] Protect active downloads against concurrent edits. Allow descriptive edits on stopped downloads once the recovery tests below pass.
 - [ ] Finish in place where possible. Set duration and Segment size, publish Cues and SeekHead, retire recovery slots and preserve provenance and spare room. Test overflow and interruption.
 - [ ] Specify permanent BLAKE3 records separately from download checkpoints. Define per-track framing, leaf boundaries, root and codec coverage with versioned test vectors.
 - [ ] Implement streaming hash, resumed hashing, corruption localisation, verify-hash and recursive CLI. Test tag edits, index moves, remux, truncation and transcode. Cover MKV first, then MP4/MOV.
 - [ ] Migrate finalisation from the verified copy fallback to the in-place writer once available.
+
+### Next milestone — portable recovery after metadata edits
+
+The current single-input and paired writers still use application records in
+Frontload slots. Keep the warning against editing partials until both paths
+pass the following checks. Use [Abner’s ProRes pilot](../abner/docs/PORTABLE-PRORES.md)
+as a reference for recovering when an editor reuses the reserved Void space.
+
+#### Read old files before changing the writer
+
+- [ ] Save reproducible v2 single-input and v3 paired fixtures. Verify resume and finish with the new reader, including fallback from a torn newest slot.
+- [ ] Add a read-only probe for owner, schema, completion and playable duration where known. Inspect a copied partial without contacting the source or hashing the entire movie. Report whether media verification is still pending.
+- [ ] Recognise Abner partials and direct the user to Abner. Reject unknown owners and unsupported schemas before opening for write or requesting a URL.
+- [ ] Move new writes to Frontload’s `FLRECOV1` envelope. Keep the committed output boundary and digest in the envelope. Store source identity, overlap digest and next input cursor separately for each track. Exclude cookies, authorisation headers and expiring URLs.
+
+#### Recover a stopped, edited movie
+
+- [ ] Test an in-place title change, a track rename that moves Tracks, replacement of both front slots and a Tags element appended without a SeekHead update. Include an interrupted final Cluster.
+- [ ] Evaluate Abner’s backup clusters for both writers. The paired muxer creates its own Clusters. The single-input writer copies source elements, so verify that any added recovery bytes leave its HTTP range cursor unchanged.
+- [ ] Reconstruct in scratch space when ordinary verification fails. Verify the saved media and timing before accepting edits. Refuse altered packets, missing recovery data or a changed source overlap without modifying the supplied partial.
+- [ ] Save changed fields in a separate recovery page. Carry the title, track names, languages, default and forced flags, global text tags and flat chapters across further checkpoints. Match tracks by stable identity and preserve untouched fields.
+- [ ] Apply edits before publishing the indexed output. Test a second edit to the same field and an unrelated edit after another interruption. Define explicit deletion behaviour before treating absent tags as removals.
+
+#### Acceptance tests
+
+- [ ] Extend `tests/portable.py` and `tests/paired.py` to stop, edit with mkvpropedit, move to a fresh home directory, resume, kill, edit again and finish. Use only the partial and the fixture server. Check the final tags and chapters with ffprobe.
+- [ ] Compare packet timestamps, payload hashes and decoded audio and video with an uninterrupted run. Verify a damaged packet still fails when the title also changed.
+- [ ] Interrupt reconstruction and final publication. Simulate insufficient scratch space and an occupied destination. Confirm the last verified partial remains resumable and an existing destination stays byte-identical.
+- [ ] Repeat the handoff on two physical Macs over a network volume. Record bytes reread, scratch space and time to first playable frame separately from full verification.
 
 ## 3. Native sources and scheduling
 
