@@ -18,15 +18,16 @@ See [PROPOSAL.md](PROPOSAL.md) for the product and ownership boundaries. Checked
 
 ### Reproduce
 
-Use sibling ../frontload at d786ab5 or later, Cargo, Python 3, yt-dlp, ffprobe and FFmpeg with libx264. The test binds an ephemeral loopback port, generates 24 seconds of test video and silent AAC, and cleans its temporary directory.
+Use sibling ../frontload at 09a6a7e or later, Cargo, Python 3, yt-dlp, ffprobe and FFmpeg with libx264. The test binds an ephemeral loopback port, generates 24 seconds of test video and silent AAC, and cleans its temporary directory.
 
 ```sh
 cargo build --locked
 python3 tests/portable.py
+python3 -B tests/paired.py
 cargo clippy --locked -- -D warnings
 ```
 
-The CLI accepts only http://127.0.0.1:PORT/media.mkv fixtures. Start with `yt-download start URL FILE PERCENT`, continue with `yt-download resume FILE`, then use `yt-download finish FILE OUTPUT`. The destination must be new. Finish seals the input and makes a separate indexed copy, so allow room for both. Version 2 does not resume version 1 test files.
+The single-input experiment uses http://127.0.0.1:PORT/media.mkv fixtures. Start with `yt-download start URL FILE PERCENT`, continue with `yt-download resume FILE`, then use `yt-download finish FILE OUTPUT`. The destination must be new. Finish seals the input and makes a separate indexed copy, so allow room for both. Version 2 does not resume version 1 test files.
 
 The source must be a single finite Segment with Info, Tracks and the first Cluster header in the first 256 KiB. No preallocated space is needed. Unknown-length elements, Segment checksums and explicit Cluster Position fields are unsupported. The rolling window fetches whole ranges up to the target. Only complete elements reach disk. The unfinished element buffer has a 16 MiB limit. Resume rehashes the output prefix and refetches the source overlap. The old 50 MiB limit is gone, but large jobs remain untested. Avoid editing partials because tag editors can reuse Void space.
 
@@ -38,12 +39,31 @@ Measured at each target with two 24-second fixtures. Frame counts are video / au
 | 25% | 1731049 | 156 / 300 | 1796585 | 156 / 300 |
 | 75% | 5159939 | 432 / 839 | 5384134 | 444 / 863 |
 
-Every partial produced an exact packet prefix. All 1,701 decoded frames matched after finalisation and after kill/resume for both fixtures. This tests FFmpeg opening static prefixes on one Mac. A continuously growing file, real site, independent computer and native playback remain unverified.
+Every partial produced an exact packet prefix. All 1,701 decoded frames matched after finalisation and after kill/resume for both fixtures. This tests FFmpeg opening static prefixes on one Mac. Real sites, independent computers and native playback remain unverified.
+
+### Separate audio and video
+
+Run `yt-download pair VIDEO_URL AUDIO_URL FILE PERCENT` with single-track Matroska inputs on loopback at /video.mkv and /audio.mkv. Use the same resume and finish commands. Percent refers to video duration. Use 100 for unknown duration. The inputs must already share a timeline. The experiment keeps their absolute presentation timestamps at millisecond precision and preserves decode order within each track. It does not estimate offsets or correct clock drift.
+
+Each demuxer reads HTTP ranges on demand, including tail metadata. On a miss it requests up to three adjacent pages in parallel and keeps up to 12 pages (64 KiB per video page, 16 KiB per audio page). The two readers open concurrently. The muxer compares the next packet from each, draining complete clusters at roughly one second or 8 MiB of payload. The version 3 record stores both next-packet cursors (Cluster, byte offset, lace and timestamp), source sizes, overlap digests, output length and prefix hash. Reopening recreates and checks the output header before appending. A resumed input can reread part of a Cluster.
+
+Measured with 24 seconds of H.264 including B-frames and separately encoded AAC with an intentional start offset. Both complete tracks matched their source packet timestamps, sizes, SHA-256 payload hashes and decoded SHA-256 hashes (576 video and 1,117 audio packets).
+
+| Target | Video packets | Audio packets | Last video PTS (ms) | Last audio PTS (ms) |
+|---|---:|---:|---:|---:|
+| 10% | 57 | 105 | 2333 | 2397 |
+| 25% | 144 | 273 | 5958 | 5981 |
+| 75% | 432 | 836 | 17958 | 17992 |
+
+At 10% the server supplied 613,900 of 5,856,779 video bytes and 111,571 of 390,098 audio bytes in range responses. The test also opens both tracks with FFmpeg while the writer is active, kills and resumes, rejects size and overlap changes, moves the file and falls back from a torn checkpoint. Continuous playback through EOF as new bytes arrive remains untested.
+
+Finish uses Frontload repair without salvage and a separate indexed copy. Allow disk space for the partial, staging file and output. The CLI still requires two explicit fixture URLs. Website format discovery, MP4 inputs, HLS/DASH, live network retries and arbitrary codec metadata preservation remain outside this experiment.
 
 ## 2. Frontload changes in ../frontload
 
 - [x] Integrate mkv::progressive for already muxed sources. Insert an opaque recovery Void, checkpoint complete elements, seal unknown Segment size and rebuild indexes via copy. Test torn records and split boundaries.
-- [ ] Extend the frame muxer for independently arriving tracks and unknown duration. Persist track timing and source cursors. Protect incomplete files from edits.
+- [x] Extend the frame muxer for independently arriving tracks and unknown duration. Persist track timing and source cursors.
+- [ ] Protect incomplete files from edits.
 - [ ] Finish in place where possible. Set duration and Segment size, publish Cues and SeekHead, retire recovery slots and preserve provenance and spare room. Test overflow and interruption.
 - [ ] Specify permanent BLAKE3 records separately from download checkpoints. Define per-track framing, leaf boundaries, root and codec coverage with versioned test vectors.
 - [ ] Implement streaming hash, resumed hashing, corruption localisation, verify-hash and recursive CLI. Test tag edits, index moves, remux, truncation and transcode. Cover MKV first, then MP4/MOV.
@@ -53,7 +73,8 @@ Every partial produced an exact packet prefix. All 1,701 decoded frames matched 
 
 - [ ] Resolve authorised real URLs, select formats, scope headers and cookies, refresh signed requests and store safe identities only. Validate imported URLs before network access.
 - [ ] Add HTTPS, persistent worker pool, backoff, stalled-range reassignment, adaptive sizing, bandwidth and global memory caps. Handle servers that ignore ranges.
-- [ ] Demux separate video/audio and interleave by time. Implement finite HLS and DASH with initialisation and discontinuity handling. Check per-track overlap on refresh where cheap.
+- [x] Demux independent Matroska inputs and interleave by time. Check per-track overlap on resume.
+- [ ] Implement finite HLS and DASH with initialisation and discontinuity handling. Validate refreshed format URLs.
 - [ ] Test pause, relocation across network volumes, fresh-machine resume and reauthentication. Verify FFmpeg, mpv, VLC, QuickTime where supported and Switchblade. Document reopen behaviour.
 - [ ] Benchmark against a single connection on identical footage and network conditions before tuning.
 

@@ -1,4 +1,5 @@
 //! Loopback experiment for finite MKVs with complete-cluster checkpoints.
+mod pair;
 use anyhow::{Context, Result, bail, ensure};
 use frontload::mkv::progressive::{self, Slots};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,34 @@ struct Record {
     overlap: String,
     output: u64,
     prefix: String,
+}
+
+struct Checkpoint {
+    file: File,
+    slots: Slots,
+    generation: u64,
+    json: Vec<u8>,
+}
+
+impl Checkpoint {
+    fn open(path: &str) -> Result<Self> {
+        let mut file = File::options().read(true).write(true).open(path)?;
+        file.try_lock()?;
+        let (slots, generation, json) = Slots::recover(&mut file)?;
+        Ok(Self {
+            file,
+            slots,
+            generation,
+            json,
+        })
+    }
+    fn paired(&self) -> Result<bool> {
+        #[derive(Deserialize)]
+        struct Version {
+            version: u8,
+        }
+        Ok(serde_json::from_slice::<Version>(&self.json)?.version == 3)
+    }
 }
 
 struct Stream {
@@ -71,10 +100,13 @@ impl Stream {
         Ok(stream)
     }
 
-    fn recover(path: &str) -> Result<Self> {
-        let mut file = File::options().read(true).write(true).open(path)?;
-        file.try_lock()?;
-        let (slots, generation, json) = Slots::recover(&mut file)?;
+    fn recover(checkpoint: Checkpoint) -> Result<Self> {
+        let Checkpoint {
+            mut file,
+            slots,
+            generation,
+            json,
+        } = checkpoint;
         let record: Record = serde_json::from_slice(&json)?;
         ensure!(
             record.version == 2
@@ -142,7 +174,9 @@ impl Stream {
 fn fixture_url(url: &str) -> Result<()> {
     let port = url
         .strip_prefix("http://127.0.0.1:")
-        .and_then(|s| s.strip_suffix("/media.mkv"))
+        .and_then(|s| s.split_once('/'))
+        .filter(|(_, name)| matches!(*name, "media.mkv" | "video.mkv" | "audio.mkv"))
+        .map(|(port, _)| port)
         .context("loopback fixture only")?;
     port.parse::<u16>()?;
     Ok(())
@@ -239,6 +273,9 @@ fn main() -> Result<()> {
         .timeout(Duration::from_secs(10))
         .build();
     let (mut stream, percent) = match args.as_slice() {
+        [cmd, v, a, path, p] if cmd == "pair" => {
+            return pair::start(&agent, [v, a], path, p.parse()?);
+        }
         [cmd, url, path, p] if cmd == "start" => {
             let percent = p.parse::<u64>()?;
             ensure!((1..=100).contains(&percent), "invalid percentage");
@@ -247,7 +284,11 @@ fn main() -> Result<()> {
             (Stream::start(path, url, total, head)?, percent)
         }
         [cmd, path] if cmd == "resume" => {
-            let mut stream = Stream::recover(path)?;
+            let checkpoint = Checkpoint::open(path)?;
+            if checkpoint.paired()? {
+                return pair::handle(&agent, path, None, checkpoint);
+            }
+            let mut stream = Stream::recover(checkpoint)?;
             let r = &stream.record;
             let (tail, total) = fetch(
                 &agent,
@@ -264,7 +305,11 @@ fn main() -> Result<()> {
             (stream, 100)
         }
         [cmd, path, out] if cmd == "finish" => {
-            let mut stream = Stream::recover(path)?;
+            let checkpoint = Checkpoint::open(path)?;
+            if checkpoint.paired()? {
+                return pair::handle(&agent, path, Some(out), checkpoint);
+            }
+            let mut stream = Stream::recover(checkpoint)?;
             let r = &stream.record;
             ensure!(
                 r.committed == r.total && std::fs::metadata(path)?.len() == r.output,
@@ -278,7 +323,9 @@ fn main() -> Result<()> {
             ensure!(report.ok(), "{report:?}");
             return Ok(());
         }
-        _ => bail!("start URL FILE PERCENT | resume FILE | finish FILE OUTPUT"),
+        _ => bail!(
+            "start URL FILE PERCENT | pair VIDEO AUDIO FILE PERCENT | resume FILE | finish FILE OUTPUT"
+        ),
     };
     let stop = (u128::from(stream.record.total) * u128::from(percent) / 100) as u64;
     transfer(&agent, &mut stream, stop)
