@@ -1,5 +1,6 @@
 [package]
 name = "yt-download"
+default-run = "yt-download"
 version = "0.1.0"
 edition = "2024"
 
@@ -17,3 +18,30 @@ frontload = { path = "../frontload/crates/frontload" }
 [profile.dev]
 debug = 0
 incremental = false
+
+[[bin]]
+name = "yt-download-ui"
+path = "ui/main.rs"
+required-features = ["ui"]
+
+[features]
+ui = ["dep:figleaf", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
+
+[dependencies.figleaf]
+path = "../figleaf"
+features = ["wgpu","text-coretext"]
+optional = true
+[dependencies.winit]
+default-features = false
+features = ["rwh_06"]
+version = "0.30"
+optional = true
+[dependencies.wgpu]
+version = "30"
+optional = true
+[dependencies.pollster]
+version = "1"
+optional = true
+[dependencies.png]
+version = "0.18"
+optional = true

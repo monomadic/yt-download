@@ -113,3 +113,16 @@ python3 -B tests/paired.py
 
 These tests use isolated synthetic media and loopback HTTP. The manager
 test needs an importable yt_dlp in the helper environment.
+
+## Figleaf desktop client
+
+On macOS with the sibling `../figleaf` checkout, run
+`cargo run --features ui --bin yt-download-ui`. The window shares the CLI
+queue. Use Run queue to start existing jobs. Paste URL (Command-V) reads
+one link, asks for an MKV destination and starts the queue with two workers.
+The × control cancels a transfer while retaining partial data. On hold
+includes paused, cancelled, failed and previously archived items.
+
+For synthetic offscreen empty, populated and filtered views, use
+`cargo run --features ui --bin yt-download-ui -- --capture=/tmp/yt-download-views`.
+This mode skips the event loop, clipboard and real queue.

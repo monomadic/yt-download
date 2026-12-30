@@ -1,0 +1,178 @@
+use figleaf::{
+    Canvas,
+    render::Renderer,
+    text::{Axis, FontSource, coretext::CoreText},
+};
+use std::sync::Arc;
+use wgpu::*;
+use winit::window::Window;
+pub struct Gpu {
+    device: Device,
+    queue: Queue,
+    renderer: Renderer,
+    text: CoreText,
+    surface: Option<(Surface<'static>, SurfaceConfiguration)>,
+}
+impl Gpu {
+    pub fn new(window: Option<Arc<Window>>) -> Self {
+        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+        let surface = window.map(|w| instance.create_surface(w).unwrap());
+        let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
+            compatible_surface: surface.as_ref(),
+            ..Default::default()
+        }))
+        .unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let format = TextureFormat::Bgra8Unorm;
+        let surface = surface.map(|s| {
+            let mut config = s.get_default_config(&adapter, 1, 1).unwrap();
+            config.format = format;
+            config.width = 0;
+            (s, config)
+        });
+        let renderer = Renderer::new(&device, format);
+        let bytes = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
+        let text = CoreText::new(&[
+            Some(FontSource {
+                bytes: &bytes,
+                axes: &[],
+            }),
+            Some(FontSource {
+                bytes: &bytes,
+                axes: &[Axis {
+                    tag: *b"wght",
+                    value: 620.,
+                }],
+            }),
+        ])
+        .unwrap();
+        Self {
+            device,
+            queue,
+            renderer,
+            text,
+            surface,
+        }
+    }
+    fn paint(&mut self, c: &Canvas, size: [u32; 2], scale: f32, tex: &Texture) {
+        self.renderer
+            .prepare(&self.device, &self.queue, c, size, scale, &mut self.text)
+            .unwrap();
+        let view = tex.create_view(&Default::default());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            self.renderer.draw(&mut pass);
+        }
+        self.queue.submit([encoder.finish()]);
+    }
+    pub fn draw(&mut self, c: &Canvas, w: &Window) {
+        let size = w.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let (s, config) = self.surface.as_mut().unwrap();
+        if (config.width, config.height) != (size.width, size.height) {
+            config.width = size.width;
+            config.height = size.height;
+            s.configure(&self.device, config);
+        }
+        let frame = match s.get_current_texture() {
+            CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => {
+                config.width = 0;
+                return;
+            }
+        };
+        self.paint(
+            c,
+            [size.width, size.height],
+            w.scale_factor() as f32,
+            &frame.texture,
+        );
+        self.queue.present(frame);
+    }
+    pub fn capture(&mut self, c: &Canvas, path: &std::path::Path) {
+        let width = 896;
+        let height = 560;
+        let extent = Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Bgra8Unorm,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        self.paint(c, [width, height], 1., &texture);
+        assert!(self.renderer.problems().is_empty());
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let stride = (width * 4).div_ceil(256) * 256;
+        let readback = self.device.create_buffer(&BufferDescriptor {
+            label: None,
+            size: u64::from(stride * height),
+            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: Origin3d::ZERO,
+                aspect: TextureAspect::All,
+            },
+            TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: Some(height),
+                },
+            },
+            extent,
+        );
+        self.queue.submit([encoder.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device
+            .poll(PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+            })
+            .unwrap();
+        rx.recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap()
+            .unwrap();
+        let mapped = readback.slice(..).get_mapped_range().unwrap();
+        let mut pixels = mapped.to_vec();
+        for p in pixels.as_chunks_mut::<4>().0 {
+            p.swap(0, 2)
+        }
+        let mut png = png::Encoder::new(std::fs::File::create(path).unwrap(), width, height);
+        png.set_color(png::ColorType::Rgba);
+        png.write_header()
+            .unwrap()
+            .write_image_data(&pixels)
+            .unwrap();
+    }
+}
