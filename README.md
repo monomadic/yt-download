@@ -144,9 +144,10 @@ hides the preview and leaves the queue alone.
 
 | Key | Does |
 |---|---|
-| Up, Down | Select a download, or a format while adding a link |
+| Up, Down or K, J | Select a download, or a format while adding a link |
 | Return | Pause, Resume, Retry, Download again or Open |
 | Space | Show or hide the preview |
+| L, H | Show the preview, or hide it to go back to the queue |
 | Delete | Cancel an unfinished download, remove any other from the list |
 | Command-V | Read the link on the clipboard, then offer its formats |
 | Command-R | Show a finished download in Finder |

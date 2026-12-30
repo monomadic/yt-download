@@ -126,6 +126,23 @@ fn keys_follow_the_selection() {
     assert_eq!(view.escape(), Some(Hit::Cancel));
 }
 #[test]
+fn l_only_opens_the_preview_and_h_only_closes_it() {
+    let (mut view, _) = view(&[State::Running, State::Done]);
+    assert_eq!(view.hide_preview(), None);
+    assert_eq!(view.show_preview(), Some(Hit::Toggle));
+    view.preview = true;
+    assert_eq!(view.show_preview(), None);
+    assert_eq!(view.hide_preview(), Some(Hit::Toggle));
+    // Adding a link needs the preview, so neither key touches it.
+    view.adding = Some(Adding::new(false));
+    assert_eq!((view.show_preview(), view.hide_preview()), (None, None));
+    // Without a download there is nothing to show.
+    view.adding = None;
+    view.preview = false;
+    view.set_jobs(vec![]);
+    assert_eq!(view.show_preview(), None);
+}
+#[test]
 fn pointing_never_changes_the_selection() {
     let (mut view, mut text) = view(&[State::Running, State::Failed, State::Done]);
     view.preview = true;

@@ -66,14 +66,18 @@ impl App {
                 _ => None,
             }
         } else {
-            match event.logical_key {
-                Key::Named(ArrowUp) => return self.view.step(-1),
-                Key::Named(ArrowDown) => return self.view.step(1),
+            // Vim's keys, also with caps lock on.
+            let letter = event.logical_key.to_text().map(str::to_ascii_lowercase);
+            match (&event.logical_key, letter.as_deref()) {
+                (Key::Named(ArrowUp), _) | (_, Some("k")) => return self.view.step(-1),
+                (Key::Named(ArrowDown), _) | (_, Some("j")) => return self.view.step(1),
                 _ if event.repeat => None,
-                Key::Named(Escape) => self.view.escape(),
-                Key::Named(Enter) => self.view.enter(),
-                Key::Named(Space) => self.view.space(),
-                Key::Named(Backspace) => self.view.delete(),
+                (_, Some("l")) => self.view.show_preview(),
+                (_, Some("h")) => self.view.hide_preview(),
+                (Key::Named(Escape), _) => self.view.escape(),
+                (Key::Named(Enter), _) => self.view.enter(),
+                (Key::Named(Space), _) => self.view.space(),
+                (Key::Named(Backspace), _) => self.view.delete(),
                 _ => None,
             }
         };

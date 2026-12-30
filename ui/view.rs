@@ -457,6 +457,15 @@ impl View {
         let some = !self.jobs.is_empty() || self.preview;
         (self.adding.is_none() && some).then_some(Hit::Toggle)
     }
+    /// Open the preview of the selected download. Never closes it.
+    pub fn show_preview(&self) -> Option<Hit> {
+        self.selected()?;
+        (self.adding.is_none() && !self.preview).then_some(Hit::Toggle)
+    }
+    /// Back to the queue. Never opens the preview or cancels a link being added.
+    pub fn hide_preview(&self) -> Option<Hit> {
+        (self.adding.is_none() && self.preview).then_some(Hit::Toggle)
+    }
     pub fn escape(&self) -> Option<Hit> {
         if self.adding.is_some() {
             Some(Hit::Cancel)
