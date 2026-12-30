@@ -5,7 +5,8 @@ use serde_json::Value;
 use std::{path::Path, process::Command};
 use yt_download::{Inspection, LogLine, Manager};
 
-/// The size of a queue thumbnail, and of the preview's picture.
+/// The size of a queue thumbnail, which is cropped, and the most the preview's
+/// picture may have, which keeps its own proportions.
 const SMALL: [u32; 2] = [320, 180];
 const LARGE: [u32; 2] = [1280, 720];
 
@@ -144,8 +145,8 @@ impl Draft {
         };
         let mut draft = Self::from_info(url, info);
         for file in std::fs::read_dir(dir.path())?.flatten() {
-            draft.picture = decode(&file.path(), None, LARGE);
-            draft.thumbnail = decode(&file.path(), None, SMALL);
+            draft.picture = decode(&file.path(), None, LARGE, false);
+            draft.thumbnail = decode(&file.path(), None, SMALL, true);
             if draft.picture.is_some() {
                 break;
             }
@@ -176,22 +177,48 @@ fn ffmpeg() -> Command {
     ]);
     c
 }
-/// Decode a picture, or the frame a number of seconds into a movie, to fill a size.
-fn decode(path: &Path, seconds: Option<f64>, [w, h]: [u32; 2]) -> Option<Image> {
+/// Decode a picture, or the frame a number of seconds into a movie, to fill a
+/// size or to fit within it.
+fn decode(path: &Path, seconds: Option<f64>, [w, h]: [u32; 2], fill: bool) -> Option<Image> {
     let mut cmd = ffmpeg();
     match seconds {
         Some(at) => cmd.args(["-ss", &at.to_string()]),
         None => cmd.args(["-f", "image2", "-pattern_type", "none"]),
     };
-    let fill = format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}");
+    // Some movies are stored with pixels that are not square.
+    let square = "scale=max(1\\,round(iw*sar)):ih,setsar=1";
+    let scale = match fill {
+        true => format!("{square},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"),
+        false => format!("{square},scale={w}:{h}:force_original_aspect_ratio=decrease"),
+    };
     let output = cmd
         .arg("-i")
         .arg(path)
-        .args(["-frames:v", "1", "-vf", &fill])
-        .args(["-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"])
+        .args(["-frames:v", "1", "-vf", &scale])
+        .args([
+            "-pix_fmt",
+            "rgba",
+            "-c:v",
+            "pam",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
         .output()
         .ok()?;
-    image([w, h], output.stdout)
+    pam(&output.stdout)
+}
+/// Read ffmpeg's PAM, which unlike raw video says how large the picture is.
+fn pam(data: &[u8]) -> Option<Image> {
+    let end = b"ENDHDR\n";
+    let at = data.windows(end.len()).position(|w| w == end)?;
+    let header = std::str::from_utf8(&data[..at]).ok()?;
+    let field = |name: &str| {
+        let line = header.lines().find_map(|l| l.strip_prefix(name))?;
+        line.trim().parse().ok()
+    };
+    let size = [field("WIDTH ")?, field("HEIGHT ")?];
+    image(size, data[at + end.len()..].to_vec())
 }
 fn image(size: [u32; 2], data: Vec<u8>) -> Option<Image> {
     (data.len() == (size[0] * size[1] * 4) as usize).then(|| Image::new(size, data))
@@ -206,7 +233,9 @@ pub fn thumbnail(manager: &Manager, id: u64) -> Option<Image> {
 /// The large picture, or None if only the thumbnail was kept.
 pub fn picture(manager: &Manager, id: u64) -> Option<Image> {
     let path = manager.artwork_dir().join(format!("{id}.jpg"));
-    path.is_file().then(|| decode(&path, None, LARGE)).flatten()
+    path.is_file()
+        .then(|| decode(&path, None, LARGE, false))
+        .flatten()
 }
 pub fn save(manager: &Manager, id: u64, thumbnail: &Image, picture: &Image) -> Result<()> {
     use std::io::Write;
@@ -232,19 +261,13 @@ pub fn save(manager: &Manager, id: u64, thumbnail: &Image, picture: &Image) -> R
 /// Take artwork from a finished movie whose source gave none.
 pub fn from_movie(manager: &Manager, id: u64, movie: &Path, duration: Option<f64>) -> bool {
     let at = duration.map_or(5., |d| (d * 0.1).min(60.));
-    let Some(large) = decode(movie, Some(at), LARGE).or_else(|| decode(movie, Some(0.), LARGE))
-    else {
-        return false;
+    let frame = |at| {
+        let large = decode(movie, Some(at), LARGE, false)?;
+        Some((decode(movie, Some(at), SMALL, true)?, large))
     };
-    // Every fourth pixel is plenty for a thumbnail.
-    let [w, h] = SMALL;
-    let small: Vec<u8> = (0..h * w)
-        .flat_map(|i| {
-            let at = ((i / w * 4) * LARGE[0] + i % w * 4) as usize * 4;
-            large.rgba[at..at + 4].to_vec()
-        })
-        .collect();
-    save(manager, id, &Image::new(SMALL, small), &large).is_ok()
+    frame(at)
+        .or_else(|| frame(0.))
+        .is_some_and(|(small, large)| save(manager, id, &small, &large).is_ok())
 }
 
 #[test]
@@ -305,5 +328,16 @@ fn local_preview() -> Result<()> {
     let movie = std::path::PathBuf::from(std::env::var("PREVIEW_TEST_MOVIE")?);
     assert!(from_movie(&manager, 2, &movie, None));
     assert!(thumbnail(&manager, 2).is_some() && picture(&manager, 2).is_some());
+    // A tall picture stays whole, and so does one with pixels twice as wide.
+    for (id, name, size) in [(3, "tall", [405, 720]), (4, "wide", [1280, 360])] {
+        assert!(from_movie(
+            &manager,
+            id,
+            &movie.with_file_name(format!("{name}.mp4")),
+            None
+        ));
+        assert_eq!(picture(&manager, id).unwrap().size, size);
+        assert_eq!(thumbnail(&manager, id).unwrap().size, SMALL);
+    }
     Ok(())
 }

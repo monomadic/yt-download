@@ -25,15 +25,22 @@ path = "ui/main.rs"
 required-features = ["ui"]
 
 [features]
-ui = ["dep:figleaf", "dep:objc2-app-kit", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
+ui = ["dep:figleaf", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
 
 [dependencies.figleaf]
 path = "../figleaf"
 features = ["wgpu","text-coretext"]
 optional = true
+[dependencies.objc2]
+version = "0.5"
+optional = true
+[dependencies.objc2-foundation]
+version = "0.2"
+features = ["NSData", "NSDictionary", "NSGeometry", "NSString", "NSThread"]
+optional = true
 [dependencies.objc2-app-kit]
 version = "0.2"
-features = ["NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"]
+features = ["NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSGraphics", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"]
 optional = true
 [dependencies.winit]
 default-features = false

@@ -119,6 +119,7 @@ impl Store {
             backend,
             format,
             browser,
+            paused,
         } = request;
         validate_url(&url)?;
         let path = std::path::absolute(out)?;
@@ -173,7 +174,7 @@ impl Store {
                 work,
                 format,
                 browser,
-                state: Queued,
+                state: if paused { Paused } else { Queued },
                 title: None,
                 resolved_format: None,
                 identity: None,
@@ -315,6 +316,8 @@ pub struct Download {
     /// None uses the jar configured by yt-dlp's `--cookies`, if any. Use "off"
     /// for no cookies, "configured-jar" to require the jar, or a browser selector.
     pub browser: Option<String>,
+    /// Add it paused, to be started with Resume.
+    pub paused: bool,
 }
 impl Download {
     pub fn new(url: impl Into<String>, destination: impl Into<PathBuf>) -> Self {
@@ -324,6 +327,7 @@ impl Download {
             backend: Backend::YtDlp,
             format: None,
             browser: None,
+            paused: false,
         }
     }
 }

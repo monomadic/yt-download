@@ -40,7 +40,14 @@ with tempfile.TemporaryDirectory() as temp:
     assert send() == "duplicate"
     assert send(url="https://example.org/off", profile="off") == "queued"
     assert send(url="https://example.org/second") == "queued"
-    jobs = json.loads((home / "queue.json").read_text())["jobs"]
+    # With starting turned off in Settings, it is added paused.
+    settings = home / "settings.json"
+    settings.write_text('{"start":false}')
+    assert send(url="https://example.org/held") == "queued"
+    held = json.loads((home / "queue.json").read_text())["jobs"].pop()
+    assert (held["url"], held["state"].lower()) == ("https://example.org/held", "paused")
+    settings.unlink()
+    jobs = json.loads((home / "queue.json").read_text())["jobs"][:3]
     assert [j["browser"] for j in jobs] == ["chrome:Profile 2", "off", None]
     assert all(Path(j["dest"]).parent == home.resolve() / "Downloads" for j in jobs)
     # Each send left a detached runner behind. Let them see the lock and go

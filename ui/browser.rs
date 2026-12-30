@@ -1,3 +1,4 @@
+use crate::settings::Settings;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -121,9 +122,16 @@ fn submit(request: Request, home: &Path) -> Result<Value> {
     let mut job = Download::new(url.as_str(), folder.join(format!("{name}.mkv")));
     job.browser = request.profile;
     let manager = Manager::open_default()?;
+    let start = Settings::load(&manager).start;
+    job.paused = !start;
     let Some(id) = manager.enqueue_unique(job)? else {
         return Ok(json!({"status":"duplicate","message":"Already in the download queue."}));
     };
+    if !start {
+        return Ok(
+            json!({"status":"queued","id":id,"message":format!("Added #{id}. Open the app to start it.")}),
+        );
+    }
     let launched = Command::new(std::env::current_exe()?)
         .arg("--drain")
         .stdin(Stdio::null())

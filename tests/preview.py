@@ -12,6 +12,9 @@ with tempfile.TemporaryDirectory() as folder:
     for name in ["poster.jpg", "video.mp4"]:
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                         "testsrc2=size=320x180", "-frames:v", "1", root / name], check=True)
+    for name, size in [("tall", "180x320"), ("wide", "320x180,setsar=2")]:
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        f"testsrc2=size={size}", "-frames:v", "1", root / f"{name}.mp4"], check=True)
     (root / "index.html").write_text(
         '<html><head><title>Preview</title></head><body>'
         '<video poster="poster.jpg" src="video.mp4"></video></body></html>')

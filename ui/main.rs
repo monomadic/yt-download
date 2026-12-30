@@ -4,6 +4,7 @@ mod controller;
 mod design;
 mod gpu;
 mod preview;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod titlebar;
@@ -11,6 +12,8 @@ mod view;
 use anyhow::Result;
 use controller::{Last, Task, Update};
 use gpu::Gpu;
+use objc2::rc::Retained;
+use settings::{Preferences, Settings};
 use std::{
     sync::{Arc, mpsc},
     thread,
@@ -50,6 +53,7 @@ struct App {
     before: Option<LogicalSize<f32>>,
     /// Numbers each link being read, so a cancelled one's answers are ignored.
     reading: u64,
+    preferences: Retained<Preferences>,
 }
 impl App {
     fn send(&self, task: Task) {
@@ -209,9 +213,18 @@ impl App {
                     }
                 }
                 Update::Read(n, Ok(draft)) if n == self.reading => {
+                    let best = self.preferences.settings().best_quality;
                     if let Some(a) = &mut v.adding {
-                        a.choice = draft.preferred(v.last_format.as_deref());
+                        // The best format is listed first.
+                        a.choice = match best {
+                            true => 0,
+                            false => draft.preferred(v.last_format.as_deref()),
+                        };
                         a.draft = Some(*draft);
+                        // A folder that is gone has to be chosen again.
+                        if best && v.folder.is_dir() {
+                            self.action(Hit::Download);
+                        }
                     }
                 }
                 Update::Read(n, Err(e)) if n == self.reading => {
@@ -251,6 +264,8 @@ impl ApplicationHandler for App {
             .unwrap(),
         );
         titlebar::centre_buttons(&w, view::HEADER);
+        // winit made the menu while launching.
+        self.preferences.add_to_menu();
         self.gpu = Some(Gpu::new(Some(w.clone())));
         self.window = Some(w)
     }
@@ -331,6 +346,7 @@ fn main() -> Result<()> {
     }
     let manager = Manager::open_default()?;
     let last = Last::load(&manager);
+    let settings = Settings::load(&manager);
     let mut view = View::default();
     view.now = clock::now();
     view.last_format = last.format;
@@ -341,6 +357,7 @@ fn main() -> Result<()> {
     let (tx, tasks) = mpsc::channel();
     let (updates, rx) = mpsc::channel();
     thread::spawn(move || controller::control(manager, tasks, updates));
+    let preferences = Preferences::new(settings, tx.clone());
     EventLoop::new()?.run_app(&mut App {
         view,
         window: None,
@@ -352,6 +369,7 @@ fn main() -> Result<()> {
         watched: None,
         before: None,
         reading: 0,
+        preferences,
     })?;
     Ok(())
 }
@@ -547,6 +565,16 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     }
     shot(&mut view, PREVIEW, "7-ready");
     shot(&mut view, PREVIEW_LEAST, "14-ready-smallest");
+    if let Some(Adding { draft: Some(d), .. }) = &mut view.adding {
+        d.picture = Some(fixture(4, [406, 720]));
+    }
+    shot(&mut view, PREVIEW, "17-ready-tall");
+    let (tx, tasks) = mpsc::channel();
+    let preferences = Preferences::new(Settings::default(), tx);
+    std::fs::write(dir.join("18-settings.png"), preferences.capture())?;
+    // Each checkbox was clicked once.
+    let clicked = preferences.settings();
+    anyhow::ensure!(clicked.best_quality && !clicked.start && tasks.try_iter().count() == 2);
     Ok(())
 }
 

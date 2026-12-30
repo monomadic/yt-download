@@ -27,6 +27,20 @@ fn independent_queue_and_coalesced_notifications() -> anyhow::Result<()> {
 }
 
 #[test]
+fn a_paused_download_waits_for_resume() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let manager = Manager::open(root.path())?;
+    let mut request = Download::new("https://example.org/watch", root.path().join("test.mkv"));
+    request.paused = true;
+    let id = manager.enqueue(request)?;
+    manager.spawn(1).join().unwrap()?;
+    assert_eq!(manager.snapshot()?[0].state, State::Paused);
+    manager.control(id, Action::Resume)?;
+    assert_eq!(manager.snapshot()?[0].state, State::Queued);
+    Ok(())
+}
+
+#[test]
 fn removing_a_job_keeps_the_movie() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let manager = Manager::open(root.path())?;

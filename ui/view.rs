@@ -7,8 +7,8 @@ use crate::{
     preview::{self, Draft},
 };
 use figleaf::{
-    Canvas, Clip, Color, Composite, Error, Image, ImagePaint, Paint, Rect, Shape, Text, Transform,
-    hex, hexa,
+    Canvas, Clip, Color, Composite, Error, Image, ImagePaint, ImageScaleMode, Paint, Rect, Shape,
+    Text, Transform, hex, hexa,
     paint::{Align, Item},
     text::{Backend, TextTruncation},
 };
@@ -968,8 +968,10 @@ impl View {
         let h = (r.h * 0.46).min(r.w * 9. / 16.).min(r.h - 232.).round();
         let art = Rect { h, ..r };
         if let Some(img) = image {
-            let shape = Shape::rect(art);
-            c.shape(shape.paint(Paint::Image(ImagePaint::new(img.clone()))));
+            // All of the picture in its own proportions, with bars beside or above it.
+            block(c, art, 0x000000);
+            let img = ImagePaint::new(img.clone()).scale_mode(ImageScaleMode::Fit);
+            c.shape(Shape::rect(art).paint(Paint::Image(img)));
         } else {
             block(c, art, CONTROL);
         }

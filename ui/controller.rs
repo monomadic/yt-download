@@ -2,6 +2,7 @@
 use crate::{
     browser,
     preview::{self, Draft},
+    settings::Settings,
 };
 use anyhow::{Context, Result, ensure};
 use figleaf::Image;
@@ -30,6 +31,7 @@ pub enum Task {
     Open(u64),
     Reveal(u64),
     Copy(String),
+    Settings(Settings),
     Setup,
 }
 pub enum Update {
@@ -108,6 +110,7 @@ fn add(manager: &Manager, draft: &Draft, index: usize, folder: &Path) -> Result<
         .collect();
     let mut request = Download::new(&draft.url, destination(&folder, &draft.title, &taken));
     request.format = choice.selector.clone();
+    request.paused = !Settings::load(manager).start;
     let id = manager.enqueue(request)?;
     if let (Some(small), Some(large)) = (&draft.thumbnail, &draft.picture) {
         let _ = preview::save(manager, id, small, large);
@@ -236,6 +239,7 @@ impl Controller {
             Task::Open(id) => open(&[movie(&manager, id)?.as_os_str()])?,
             Task::Reveal(id) => open(&["-R".as_ref(), movie(&manager, id)?.as_os_str()])?,
             Task::Copy(text) => copy(&text)?,
+            Task::Settings(settings) => settings.save(&manager)?,
             Task::Setup => {
                 let path = browser::install(&browser::home()?)?;
                 Command::new("open").arg(path).status()?;

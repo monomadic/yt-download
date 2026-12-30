@@ -152,6 +152,7 @@ hides the preview and leaves the queue alone.
 | Command-V | Read the link on the clipboard, then offer its formats |
 | Command-R | Show a finished download in Finder |
 | Command-B | Set up the browser extension |
+| Command-, | Open Settings |
 
 A link's formats are listed by resolution, best first, then audio only.
 Video is paired with the best audio. The app remembers the last format and
@@ -162,6 +163,16 @@ saved movie.
 Finished, cancelled and already saved downloads share the Finished list, each
 with its status. **Clear** above it removes them all in the same way, which
 includes the partial data of cancelled ones.
+
+**Settings**, in the yt-download menu, has two checkboxes:
+
+- **Automatically select highest quality** (off at first) adds a link in its best
+  format as soon as it has been read, saved in the last folder used. Otherwise
+  the app offers the formats, with the one used last time chosen.
+- **Automatically start new downloads** (on at first) starts what you add here or
+  send from the browser. Otherwise it is added paused, until you press Return.
+
+They are kept in `settings.json` beside the queue.
 
 When a site wants a sign-in, the preview offers to retry with the sign-in from
 Safari, Chrome, Brave or Firefox, or with Cookie Jar. macOS lets the app read
