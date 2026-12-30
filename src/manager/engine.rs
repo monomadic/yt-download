@@ -28,7 +28,8 @@ pub(super) trait Engine {
                 "missing private work directory"
             );
             let stage = j.work.join("movie.mkv");
-            if !same_file(&stage, &j.dest) {
+            if !landed(&j.work, &j.dest) {
+                abandon_move(&j.work, &j.dest)?;
                 ensure!(!j.dest.try_exists()?, "destination occupied");
                 if self.download(w)? == Archived {
                     return Ok(Archived);
@@ -52,11 +53,10 @@ pub(super) trait Engine {
             }
             w.db.job(j.id, true, |job| {
                 ensure!(job.state == Running, "stopped");
-                if !same_file(&stage, &job.dest) {
+                if !landed(&job.work, &job.dest) {
                     ensure!(stage.symlink_metadata()?.is_file(), "unsafe staging file");
                     File::open(&stage)?.sync_all()?;
-                    fs::hard_link(&stage, &job.dest)
-                        .context("cannot publish without overwriting")?;
+                    publish(&job.work, &job.dest)?;
                 }
                 job.published = true;
                 job.state = Recording;
@@ -67,7 +67,7 @@ pub(super) trait Engine {
             Ok((job.archive.clone(), job.identity.clone()))
         })?;
         ensure!(
-            same_file(&j.work.join("movie.mkv"), &j.dest),
+            landed(&j.work, &j.dest),
             "published movie missing or replaced"
         );
         if let (Some(p), Some(id)) = (path, id) {
@@ -90,8 +90,9 @@ pub(super) trait Engine {
         let text = format!("Saved in {}", folder.display());
         log::note(&w.db.directory, j.id, &text);
         // Only remove our own private staging directory after durable completion.
-        if same_file(&j.work.join("movie.mkv"), &j.dest) {
+        if landed(&j.work, &j.dest) {
             let _ = fs::remove_file(j.work.join("movie.mkv"));
+            let _ = fs::remove_file(j.work.join(MOVING));
             if j.backend == Backend::Native {
                 let _ = fs::remove_file(j.work.join("partial.mkv"));
             }
@@ -99,6 +100,71 @@ pub(super) trait Engine {
         }
         Ok(Done)
     }
+}
+/// Marks a work directory whose movie is being moved, not linked, into place.
+const MOVING: &str = "moving";
+
+/// Put the finished movie at its destination, never replacing a file there.
+fn publish(work: &Path, dest: &Path) -> Result<()> {
+    let stage = work.join("movie.mkv");
+    match fs::hard_link(&stage, dest) {
+        // exFAT and some network volumes have no hard links.
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EPERM)
+            ) =>
+        {
+            move_into_place(work, dest)
+        }
+        result => result.with_context(|| blocked(dest)),
+    }
+}
+/// Claim the name with an empty file, then rename the movie over that claim.
+/// The marker lets an interrupted move be told apart from someone else's file.
+fn move_into_place(work: &Path, dest: &Path) -> Result<()> {
+    let marker = work.join(MOVING);
+    File::create(&marker)?.sync_all()?;
+    if let Err(e) = File::create_new(dest) {
+        let _ = fs::remove_file(marker);
+        return Err(e).with_context(|| blocked(dest));
+    }
+    if let Err(e) = fs::rename(work.join("movie.mkv"), dest) {
+        abandon_move(work, dest)?;
+        return Err(e).context("cannot move the movie into place");
+    }
+    Ok(())
+}
+fn blocked(dest: &Path) -> &'static str {
+    if dest.symlink_metadata().is_ok() {
+        "destination occupied"
+    } else {
+        "cannot write to the destination folder"
+    }
+}
+/// The movie is at its destination, by link or by a completed move.
+fn landed(work: &Path, dest: &Path) -> bool {
+    let stage = work.join("movie.mkv");
+    same_file(&stage, dest)
+        || work.join(MOVING).is_file()
+            && matches!(stage.try_exists(), Ok(false))
+            && dest
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() > 0)
+}
+/// Clear an interrupted move, removing only the empty file it claimed.
+fn abandon_move(work: &Path, dest: &Path) -> Result<()> {
+    let marker = work.join(MOVING);
+    if marker.try_exists()? {
+        if dest
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == 0)
+        {
+            fs::remove_file(dest)?;
+        }
+        fs::remove_file(marker)?;
+    }
+    Ok(())
 }
 fn same_file(a: &Path, b: &Path) -> bool {
     matches!((a.symlink_metadata(),b.symlink_metadata()),(Ok(a),Ok(b)) if a.is_file() && b.is_file() && a.dev()==b.dev() && a.ino()==b.ino())

@@ -78,8 +78,9 @@ DASH downloads fetch four segments at once, and a segment that stays
 unavailable fails the job instead of leaving a gap. After a
 crash, rerun the queue once any surviving child has released its lease.
 The runner reclaims interrupted jobs. Output goes into a private sibling
-directory until ffprobe finds an audio or video stream. Publication requires
-hard links and refuses existing destinations. Keep staging directories
+directory until ffprobe finds an audio or video stream. Publication
+refuses existing destinations. It hard-links the movie, or moves it on
+volumes without hard links such as exFAT. Keep staging directories
 until completion, including when archive recording fails.
 
 Queue state lives in `~/.config/yt-download/queue.json` or the directory
@@ -124,6 +125,7 @@ for limitations and [PROPOSAL.md](PROPOSAL.md) for the planned app.
 ```sh
 python3 -B tests/manager.py
 python3 -B tests/portable.py
+python3 -B tests/exfat.py
 python3 -B tests/paired.py
 ```
 

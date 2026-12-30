@@ -110,12 +110,12 @@ as a reference for recovering when an editor reuses the reserved Void space.
 
 ## 4. App and archive
 
-- [x] Headless queue with atomic JSON replacement, bounded parallel jobs, pause, resume, cancel, retry, runner crash recovery and no-clobber publication on hard-link volumes.
+- [x] Headless queue with atomic JSON replacement, bounded parallel jobs, pause, resume, cancel, retry, runner crash recovery and no-clobber publication, by move on volumes without hard links.
 - [x] Add installed yt-dlp and native single-input fixture engines. Inspect formats, accept format and browser selectors and report transfer progress. See [README.md](README.md).
 - [x] Read the configured yt-dlp archive via Python, handle overrides, check legacy IDs and support explicit redownload. Lock and append after publication. Retry failed recording offline.
 - [x] Exercise live range resume, concurrent downloads, a killed runner, archive hits and destination collisions with isolated fixtures in `tests/manager.py`.
 - [ ] Validate public HTTPS sites, authenticated browser sessions, standalone yt-dlp installs, cloud archive failures and concurrent external writers.
-- [ ] Support native paired jobs, independent post-processing retries, playback metrics and publication on volumes without hard links.
+- [ ] Support native paired jobs, independent post-processing retries, and playback metrics.
 - [ ] Build Figleaf queue, inspector, shortcuts and preview. Exercise controls headlessly and inspect fresh offscreen captures.
 - [x] Add Chrome native messaging, profile selection, extension identity checks and duplicate feedback.
 - [ ] Verify a signed-in Chrome download end to end and prepare a Web Store release.
