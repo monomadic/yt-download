@@ -290,6 +290,8 @@ pub struct Download {
     pub destination: PathBuf,
     pub backend: Backend,
     pub format: Option<String>,
+    /// None uses the jar configured by yt-dlp's `--cookies`, if any. Use "off"
+    /// for no cookies, "configured-jar" to require the jar, or a browser selector.
     pub browser: Option<String>,
 }
 impl Download {
@@ -351,7 +353,8 @@ pub struct Inspection {
     pub metadata: serde_json::Value,
     pub formats: serde_json::Value,
 }
-/// Ask yt-dlp for public metadata and format descriptions. Blocks on network I/O.
+/// Ask yt-dlp for metadata and format descriptions, using its configured
+/// cookie jar if any. Blocks on network I/O.
 pub fn inspect(url: &str) -> Result<Inspection> {
     validate_url(url)?;
     engine::inspect(url, None)

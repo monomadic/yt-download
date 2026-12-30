@@ -41,7 +41,11 @@ assert.ok(!('cookies' in x.calls[1][1]), 'the queue must never receive cookies')
 await x.send('https://m.example.com/v', 2);
 assert.deepEqual(plain(x.queries.at(-1)), {domain:'example.com', storeId:'1'}, 'use the private window store');
 
-for (const profile of [null, 'brave:Default']) {
+x = load({stored:{profile:null}});
+await x.send('https://example.com/v');
+assert.deepEqual(x.hosts(), [JAR, QUEUE], 'the old unset value must use the jar');
+
+for (const profile of ['off', 'brave:Default']) {
   x = load({stored:{profile}});
   await x.send('https://example.com/v');
   assert.deepEqual(x.hosts(), [QUEUE]);

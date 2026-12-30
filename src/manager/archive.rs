@@ -17,14 +17,17 @@ pub(super) fn configured() -> Result<Option<PathBuf>> {
     setting("download_archive")
 }
 
-pub(super) fn cookie_jar() -> Result<tempfile::NamedTempFile> {
-    let source = setting("cookiefile")?.context("No --cookies file configured in yt-dlp")?;
+/// A private copy of the jar set by yt-dlp's `--cookies`, or None without one.
+pub(super) fn cookie_jar() -> Result<Option<tempfile::NamedTempFile>> {
+    let Some(source) = setting("cookiefile")? else {
+        return Ok(None);
+    };
     let mut private = tempfile::NamedTempFile::new()?;
     let mut file = File::open(source).context("Cannot open the configured cookie jar")?;
     ensure!(file.metadata()?.is_file(), "Expected a regular cookie file");
     std::io::copy(&mut file, &mut private)?;
     private.flush()?;
-    Ok(private)
+    Ok(Some(private))
 }
 
 fn setting(key: &str) -> Result<Option<PathBuf>> {
@@ -47,9 +50,11 @@ fn setting(key: &str) -> Result<Option<PathBuf>> {
         .args([
             "-I",
             "-c",
+            // yt-dlp expands ~ in some path options only when it opens them.
             r#"import json, sys, yt_dlp
 key=sys.argv.pop()
-print(json.dumps(yt_dlp.parse_options().ydl_opts.get(key)))"#,
+path=yt_dlp.parse_options().ydl_opts.get(key)
+print(json.dumps(path and yt_dlp.utils.expand_path(path)))"#,
             key,
         ])
         .output()?;

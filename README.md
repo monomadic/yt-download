@@ -14,8 +14,10 @@ bin=./target/debug/yt-download
 
 Use public, stable HTTP(S) page URLs for media you may download. The private
 queue stores the submitted URL verbatim, including any query parameters.
-Avoid signed links and secrets. Browser access is opt-in. The queue stores
-the browser selector, never a cookie export. Inspection prints metadata and
+Avoid signed links and secrets. Jobs and inspection use a temporary copy of
+the cookie file set by yt-dlp's `--cookies`, if any. Pass
+`--cookies-from-browser off` to send none. The queue stores the browser
+selector, never a cookie export. Inspection prints metadata and
 formats as two JSON lines. Each job handles one item.
 
 ## Embedding in a Rust application
@@ -69,7 +71,9 @@ when available. These numbers can reset between audio and video.
 
 Pause and cancel stop the child process group and preserve staging files.
 Resume requeues paused jobs. Retry requeues failed or cancelled jobs.
-Continuing from the last byte depends on yt-dlp and the server. After a
+Continuing from the last byte depends on yt-dlp and the server. HLS and
+DASH downloads fetch four segments at once, and a segment that stays
+unavailable fails the job instead of leaving a gap. After a
 crash, rerun the queue once any surviving child has released its lease.
 The runner reclaims interrupted jobs. Output goes into a private sibling
 directory until ffprobe finds an audio or video stream. Publication requires
@@ -185,5 +189,7 @@ Writing the jar needs the separate `local.cookie_jar` native host, registered
 to accept this extension's ID. yt-dlp's `--cookies` setting must point at the
 same file. Each job uses its own temporary copy, so send again to refresh a
 session. Run `node tests/extension.mjs` to check the combined flow. For a failed job, open
-its details and choose Retry with Cookie Jar to reuse its destination.
+its details and choose Retry with Cookie Jar to reuse its destination. Pasted
+links and jobs without a cookie choice use the jar too, so plain Retry works
+after refreshing it.
 Reload the unpacked extension after updating its files.

@@ -10,19 +10,21 @@ async function init() {
   }
   el('title').textContent = tab.title || url.hostname;
   el('site').textContent = url.hostname;
-  const {profile:saved = 'configured-jar'} = await chrome.storage.local.get('profile');
-  if (saved) [browser.value, profile.value = 'Default'] = saved.split(':');
+  const saved = (await chrome.storage.local.get('profile')).profile ?? 'configured-jar';
+  [browser.value, profile.value = 'Default'] = saved.split(':');
   function refresh() {
-    const jar = browser.value === 'configured-jar';
-    profile.hidden = !browser.value || jar;
+    const jar = browser.value === 'configured-jar', off = browser.value === 'off';
+    profile.hidden = off || jar;
     button.disabled = !profile.hidden && !/^(Default|Profile [1-9][0-9]{0,4})$/.test(profile.value);
-    el('note').textContent = jar ? 'Copies this site’s cookies to your jar, then sends the page.' : browser.value
+    el('note').textContent = jar ? 'Copies this site’s cookies to your jar, then sends the page.' : !off
       ? 'yt-dlp reads this profile locally for future sends. Use its folder name, e.g. Default or Profile 2.'
-      : 'Use cookies only for sites that require sign-in.';
+      : 'Sends the page without cookies.';
   }
   browser.onchange = profile.oninput = async () => {
     refresh();
-    await chrome.storage.local.set({profile:browser.value === "configured-jar" ? browser.value : browser.value && !button.disabled ? browser.value + ':' + profile.value : null});
+    // Keep the last valid choice while a profile name is being typed.
+    if (button.disabled) return;
+    await chrome.storage.local.set({profile:profile.hidden ? browser.value : browser.value + ':' + profile.value});
   };
   refresh();
   button.onclick = async () => {

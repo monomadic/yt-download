@@ -37,8 +37,9 @@ with tempfile.TemporaryDirectory() as temp:
     assert send(path="/tmp/movie") == "error"
     assert send(profile="chrome:Profile 2") == "queued"
     assert send() == "duplicate"
+    assert send(url="https://example.org/off", profile="off") == "queued"
     assert send(url="https://example.org/second") == "queued"
     jobs = json.loads((home / "queue.json").read_text())["jobs"]
-    assert [j["browser"] for j in jobs] == ["chrome:Profile 2", None]
+    assert [j["browser"] for j in jobs] == ["chrome:Profile 2", "off", None]
     assert all(Path(j["dest"]).parent == home.resolve() / "Downloads" for j in jobs)
     print("PASS isolated browser setup, native messaging, duplicates, profiles and destination scope")

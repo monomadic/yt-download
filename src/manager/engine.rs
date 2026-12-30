@@ -111,6 +111,10 @@ const META: &str =
     "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration,resolution,vcodec,acodec})j";
 pub(super) fn inspect(url: &str, artwork: Option<&Path>) -> Result<Inspection> {
     let mut cmd = ytdlp();
+    let jar = archive::cookie_jar()?;
+    if let Some(file) = &jar {
+        cmd.arg("--cookies").arg(file.path());
+    }
     if let Some(dir) = artwork {
         cmd.current_dir(dir).args([
             "--no-simulate",
@@ -197,10 +201,13 @@ impl Engine for Backend {
             }
             Backend::YtDlp => {
                 // yt-dlp writes back on exit. Keep concurrent jobs off the shared original.
-                let jar = if j.browser.as_deref() == Some("configured-jar") {
-                    Some(archive::cookie_jar()?)
-                } else {
-                    None
+                // Without an explicit choice, use the jar yt-dlp itself would use.
+                let jar = match j.browser.as_deref() {
+                    None => archive::cookie_jar()?,
+                    Some("configured-jar") => Some(
+                        archive::cookie_jar()?.context("No --cookies file configured in yt-dlp")?,
+                    ),
+                    Some(_) => None,
                 };
                 let base = || {
                     let mut c = ytdlp();
@@ -209,7 +216,7 @@ impl Engine for Backend {
                     }
                     if let Some(file) = &jar {
                         c.arg("--cookies").arg(file.path());
-                    } else if let Some(b) = &j.browser {
+                    } else if let Some(b) = j.browser.as_deref().filter(|b| *b != "off") {
                         c.arg("--cookies-from-browser").arg(b);
                     }
                     c
@@ -251,6 +258,9 @@ impl Engine for Backend {
                 let mut cmd = base();
                 cmd.current_dir(&j.work).args([
                     "--continue", "--no-overwrites", "--no-simulate",
+                    // Fail rather than publish a movie with a missing segment.
+                    "--concurrent-fragments", "4", "--fragment-retries", "20",
+                    "--abort-on-unavailable-fragments",
                     "--merge-output-format", "mkv", "--remux-video", "mkv",
                     "--output", "movie.%(ext)s", "--newline", "--progress",
                     "--progress-delta", "0.5", "--progress-template",

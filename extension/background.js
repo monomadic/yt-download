@@ -29,7 +29,8 @@ async function copyCookies(url, tabId) {
 }
 
 async function send(url, title, tabId) {
-  const {profile = 'configured-jar'} = await chrome.storage.local.get('profile');
+  // Versions before 0.3 stored null for "no choice made" as well as Off.
+  const profile = (await chrome.storage.local.get('profile')).profile ?? 'configured-jar';
   if (profile === 'configured-jar') {
     try {
       await copyCookies(url, tabId);
