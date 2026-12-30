@@ -9,6 +9,10 @@ const LINE: u32 = 0x30363f;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     Paste,
+    Inspect(u64),
+    Close,
+    Choose(usize),
+    Page(usize),
     Filter(usize),
     Control(u64, Action),
     Reveal(u64),
@@ -16,6 +20,10 @@ pub enum Hit {
 }
 #[derive(Default)]
 pub struct View {
+    pub draft: Option<crate::Draft>,
+    pub selected: Option<u64>,
+    pub page: usize,
+    pub covers: std::collections::HashMap<u64, figleaf::Image>,
     pub jobs: Vec<Snapshot>,
     pub filter: usize,
     pub offset: usize,
@@ -85,6 +93,14 @@ impl View {
         let mut c = Canvas::new();
         let r = Rect::new;
         block(&mut c, r(0., 0., w, h), BG, 0.);
+        if self.draft.is_some()
+            || self
+                .selected
+                .is_some_and(|id| self.jobs.iter().any(|j| j.id == id))
+        {
+            self.panel(&mut c, w, h);
+            return c;
+        }
         block(&mut c, r(0., 0., w, 109.), PANEL, 0.);
         label(
             &mut c,
@@ -169,6 +185,12 @@ impl View {
             let j = &self.jobs[*index];
             let id = j.id;
             let y = 109. + row as f32 * 80.;
+            let row_rect = r(0., y, w - 165., 79.);
+            if self.contains(row_rect) {
+                block(&mut c, r(0., y, w, 79.), PANEL, 0.)
+            }
+            self.hits.push((row_rect, Hit::Inspect(id)));
+            cover(&mut c, r(24., y + 13., 96., 54.), self.covers.get(&id));
             let (status, color, title, hit) = match j.state {
                 Running => (
                     "Downloading",
@@ -207,8 +229,8 @@ impl View {
                 if let Some(t) = p.total.filter(|n| *n > 0) {
                     let f = (p.bytes as f32 / t as f32).min(1.);
                     s += &format!(" of {}    {:.0}%", bytes(t), f * 100.);
-                    block(&mut c, r(24., y + 62., w - 338., 4.), LINE, 2.);
-                    block(&mut c, r(24., y + 62., (w - 338.) * f, 4.), color, 2.);
+                    block(&mut c, r(134., y + 62., w - 448., 4.), LINE, 2.);
+                    block(&mut c, r(134., y + 62., (w - 448.) * f, 4.), color, 2.);
                 }
                 if j.state == Running {
                     if let Some(rate) = p.bytes_per_second {
@@ -224,7 +246,7 @@ impl View {
             };
             label(
                 &mut c,
-                r(24., y + 9., w - 338., 26.),
+                r(134., y + 9., w - 448., 26.),
                 main,
                 WHITE,
                 15.,
@@ -233,7 +255,7 @@ impl View {
             );
             label(
                 &mut c,
-                r(24., y + 35., w - 338., 21.),
+                r(134., y + 35., w - 448., 21.),
                 &detail,
                 DIM,
                 12.,
@@ -311,5 +333,230 @@ impl View {
             false,
         );
         c
+    }
+}
+
+fn cover(c: &mut Canvas, r: Rect, image: Option<&figleaf::Image>) {
+    if let Some(img) = image {
+        c.shape(
+            Shape::rect(r)
+                .radius(7.)
+                .paint(figleaf::Paint::Image(figleaf::ImagePaint::new(img.clone()))),
+        );
+    } else {
+        block(c, r, LINE, 7.);
+        label(c, r, "▶", DIM, 16., false, true);
+    }
+}
+impl View {
+    fn panel(&mut self, c: &mut Canvas, w: f32, h: f32) {
+        let r = Rect::new;
+        let picker = self.draft.is_some();
+        block(c, r(0., 0., w, 64.), PANEL, 0.);
+        label(
+            c,
+            r(24., 12., 360., 40.),
+            if picker {
+                "Choose format"
+            } else {
+                "Download details"
+            },
+            WHITE,
+            21.,
+            true,
+            false,
+        );
+        self.button(
+            c,
+            r(w - 108., 16., 84., 32.),
+            if picker { "Cancel" } else { "Back" },
+            Hit::Close,
+        );
+        let left = (w * 0.38).min(350.);
+        let right = left + 52.;
+        let width = w - right - 24.;
+        let art = r(24., 88., left, left * 9. / 16.);
+        let (title, subtitle) = if let Some(d) = &self.draft {
+            cover(c, art, d.image.as_ref());
+            (
+                d.title.clone(),
+                url::Url::parse(&d.url)
+                    .ok()
+                    .and_then(|u| u.host_str().map(str::to_string))
+                    .unwrap_or_default(),
+            )
+        } else {
+            let j = self
+                .jobs
+                .iter()
+                .find(|j| Some(j.id) == self.selected)
+                .unwrap();
+            cover(c, art, self.covers.get(&j.id));
+            (
+                j.title.clone().unwrap_or_else(|| {
+                    j.destination
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into()
+                }),
+                j.source_host.clone().unwrap_or_default(),
+            )
+        };
+        let base = art.y + art.h + 10.;
+        label(c, r(24., base, left, 26.), &title, WHITE, 16., true, false);
+        label(
+            c,
+            r(24., base + 27., left, 21.),
+            &subtitle,
+            DIM,
+            13.,
+            false,
+            false,
+        );
+        if let Some(d) = self.draft.clone() {
+            let count = ((h - 186.) / 45.).floor().max(1.) as usize;
+            let pages = d.options.len().div_ceil(count);
+            self.page = self.page.min(pages.saturating_sub(1));
+            label(
+                c,
+                r(right, 77., width, 29.),
+                "Select a stream to save as MKV",
+                MINT,
+                14.,
+                true,
+                false,
+            );
+            for (row, (i, (name, _))) in d
+                .options
+                .iter()
+                .enumerate()
+                .skip(self.page * count)
+                .take(count)
+                .enumerate()
+            {
+                let rect = r(right, 114. + row as f32 * 45., width, 38.);
+                block(
+                    c,
+                    rect,
+                    if self.contains(rect) { 0x35524e } else { PANEL },
+                    7.,
+                );
+                label(
+                    c,
+                    r(right + 13., rect.y, width - 44., 38.),
+                    name,
+                    WHITE,
+                    14.,
+                    i == 0,
+                    false,
+                );
+                label(c, r(w - 53., rect.y, 24., 38.), "›", MINT, 20., false, true);
+                self.hits.push((rect, Hit::Choose(i)));
+            }
+            if pages > 1 {
+                if self.page > 0 {
+                    self.button(
+                        c,
+                        r(right, h - 69., 76., 29.),
+                        "Previous",
+                        Hit::Page(self.page - 1),
+                    );
+                }
+                label(
+                    c,
+                    r(right + 82., h - 69., width - 164., 29.),
+                    &format!("{} / {pages}", self.page + 1),
+                    DIM,
+                    13.,
+                    false,
+                    true,
+                );
+                if self.page + 1 < pages {
+                    self.button(
+                        c,
+                        r(w - 100., h - 69., 76., 29.),
+                        "Next",
+                        Hit::Page(self.page + 1),
+                    );
+                }
+            }
+            label(
+                c,
+                r(24., h - 32., w - 48., 26.),
+                &self.message,
+                DIM,
+                12.,
+                false,
+                false,
+            );
+        } else {
+            let j = self
+                .jobs
+                .iter()
+                .find(|j| Some(j.id) == self.selected)
+                .unwrap();
+            let mut fields = vec![
+                ("Status", format!("{:?}", j.state)),
+                (
+                    "Format",
+                    j.resolved_format
+                        .clone()
+                        .or_else(|| j.format.clone())
+                        .unwrap_or_else(|| "Best available".into()),
+                ),
+                (
+                    "Engine",
+                    match j.backend {
+                        yt_download::Backend::YtDlp => "yt-dlp",
+                        yt_download::Backend::Native => "Native",
+                    }
+                    .into(),
+                ),
+            ];
+            if let Some(p) = j.progress {
+                fields.push((
+                    "Transferred",
+                    format!(
+                        "{} / {}",
+                        bytes(p.bytes),
+                        p.total.map(bytes).unwrap_or_else(|| "Unknown".into())
+                    ),
+                ));
+            }
+            let mut y = 87.;
+            for (key, val) in fields {
+                label(c, r(right, y, 105., 34.), key, DIM, 13., false, false);
+                label(
+                    c,
+                    r(right + 106., y, width - 106., 34.),
+                    &val,
+                    WHITE,
+                    14.,
+                    true,
+                    false,
+                );
+                block(c, r(right, y + 34., width, 1.), LINE, 0.);
+                y += 37.;
+            }
+            for (key, val) in [
+                ("Destination", j.destination.display().to_string()),
+                ("Error", j.error.clone().unwrap_or_default()),
+            ] {
+                if val.is_empty() {
+                    continue;
+                }
+                label(c, r(right, y, width, 30.), key, DIM, 13., false, false);
+                let rect = r(right, y + 30., width, 56.);
+                c.text(
+                    Text::new(&val, rect)
+                        .size(14., 18.)
+                        .wrap()
+                        .clip(rect)
+                        .color(hex(WHITE)),
+                );
+                y += 92.;
+            }
+        }
     }
 }

@@ -24,4 +24,5 @@ mod manager;
 pub mod native;
 pub use manager::{
     Action, Backend, Download, Inspection, Manager, Progress, Snapshot, State, inspect,
+    inspect_with_artwork,
 };

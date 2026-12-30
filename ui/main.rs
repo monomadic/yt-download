@@ -1,3 +1,5 @@
+mod preview;
+use preview::Draft;
 mod gpu;
 mod view;
 use anyhow::{Result, ensure};
@@ -18,15 +20,7 @@ use winit::{
 };
 use yt_download::{Action, Download, Manager, Snapshot, State};
 
-fn paste(manager: &Manager) -> Result<bool> {
-    let input = Command::new("pbpaste").output()?;
-    let text = String::from_utf8(input.stdout)?;
-    let url = text.trim();
-    ensure!(
-        url::Url::parse(url).is_ok_and(|u| matches!(u.scheme(), "https" | "http") && u.has_host())
-            && !url.contains(['\n', '\r']),
-        "Copy one HTTP or HTTPS video link first."
-    );
+fn enqueue(manager: &Manager, draft: &Draft, index: usize) -> Result<bool> {
     let output=Command::new("osascript").args(["-e",r#"POSIX path of (choose file name with prompt "Save download as" default name "Video.mkv" default location (path to downloads folder))"#]).output()?;
     if !output.status.success() {
         ensure!(
@@ -39,22 +33,56 @@ fn paste(manager: &Manager) -> Result<bool> {
     if !dest.ends_with(".mkv") {
         dest.push_str(".mkv")
     }
-    manager.enqueue(Download::new(url, dest))?;
+    let mut request = Download::new(&draft.url, dest);
+    request.format = draft.options[index].1.clone();
+    let id = manager.enqueue(request)?;
+    if let Some(img) = &draft.image {
+        let _ = preview::save(manager, id, img);
+    }
     Ok(true)
 }
-type Update = (Vec<Snapshot>, String);
+enum Update {
+    Queue(Vec<Snapshot>, String),
+    Cover(u64, figleaf::Image),
+    Draft(Draft),
+    Close,
+}
 fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update>) {
     let mut task: Option<thread::JoinHandle<Result<()>>> = None;
     let mut start = false;
     let mut message = String::new();
     let mut previous = None;
+    let mut known = std::collections::HashSet::new();
+    let mut draft: Option<Draft> = None;
+    let mut loading: Option<thread::JoinHandle<Result<Draft>>> = None;
     loop {
         match rx.recv_timeout(Duration::from_millis(300)) {
             Ok(hit) => {
                 message.clear();
                 let result = (|| -> Result<bool> {
                     match hit {
-                        Hit::Paste => paste(&manager),
+                        Hit::Paste => {
+                            if loading.is_none() && draft.is_none() {
+                                message = "Reading formats…".into();
+                                loading = Some(thread::spawn(Draft::load));
+                            }
+                            Ok(false)
+                        }
+                        Hit::Close => {
+                            draft = None;
+                            Ok(false)
+                        }
+                        Hit::Choose(index) => {
+                            if let Some(d) = &draft
+                                && index < d.options.len()
+                                && enqueue(&manager, d, index)?
+                            {
+                                draft = None;
+                                let _ = tx.send(Update::Close);
+                                return Ok(true);
+                            }
+                            Ok(false)
+                        }
                         Hit::Run => Ok(true),
                         Hit::Control(id, a) => {
                             manager.control(id, a)?;
@@ -77,7 +105,7 @@ fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update
                             }
                             Ok(false)
                         }
-                        Hit::Filter(_) => Ok(false),
+                        _ => Ok(false),
                     }
                 })();
                 match result {
@@ -101,6 +129,21 @@ fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update
             task = Some(manager.spawn(2));
             start = false;
         }
+        if loading.as_ref().is_some_and(|t| t.is_finished()) {
+            match loading
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("Inspection stopped")))
+            {
+                Ok(d) => {
+                    message.clear();
+                    let _ = tx.send(Update::Draft(d.clone()));
+                    draft = Some(d);
+                }
+                Err(e) => message = e.to_string(),
+            }
+        }
         let jobs = match manager.snapshot() {
             Ok(j) => j,
             Err(e) => {
@@ -108,9 +151,19 @@ fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update
                 vec![]
             }
         };
+        for j in &jobs {
+            if known.insert(j.id)
+                && let Some(img) = preview::cached(&manager, j.id)
+            {
+                let _ = tx.send(Update::Cover(j.id, img));
+            }
+        }
         let next = (jobs, message.clone());
         if previous.as_ref() != Some(&next) {
-            if tx.send(next.clone()).is_err() {
+            if tx
+                .send(Update::Queue(next.0.clone(), next.1.clone()))
+                .is_err()
+            {
                 break;
             }
             previous = Some(next)
@@ -129,6 +182,22 @@ struct App {
 }
 impl App {
     fn action(&mut self, h: Hit) {
+        match h {
+            Hit::Inspect(id) => {
+                self.view.selected = Some(id);
+                return;
+            }
+            Hit::Close => {
+                self.view.selected = None;
+                self.view.draft = None;
+            }
+            Hit::Page(n) => {
+                self.view.page = n;
+                return;
+            }
+            Hit::Paste if self.view.draft.is_some() => return,
+            _ => {}
+        }
         if let Hit::Filter(i) = h {
             self.view.filter = i;
             self.view.offset = 0;
@@ -151,7 +220,7 @@ impl ApplicationHandler for App {
                 Window::default_attributes()
                     .with_title("yt-download")
                     .with_inner_size(LogicalSize::new(896, 560))
-                    .with_min_inner_size(LogicalSize::new(680, 320)),
+                    .with_min_inner_size(LogicalSize::new(680, 460)),
             )
             .unwrap(),
         );
@@ -159,9 +228,22 @@ impl ApplicationHandler for App {
         self.window = Some(w)
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        for (jobs, msg) in self.rx.try_iter() {
-            self.view.jobs = jobs.into_iter().rev().collect();
-            self.view.message = msg;
+        for update in self.rx.try_iter() {
+            match update {
+                Update::Draft(d) => {
+                    self.view.draft = Some(d);
+                    self.view.selected = None;
+                    self.view.page = 0;
+                }
+                Update::Close => self.view.draft = None,
+                Update::Cover(id, img) => {
+                    self.view.covers.insert(id, img);
+                }
+                Update::Queue(jobs, msg) => {
+                    self.view.jobs = jobs.into_iter().rev().collect();
+                    self.view.message = msg;
+                }
+            }
             if let Some(w) = &self.window {
                 w.request_redraw()
             }
@@ -218,6 +300,12 @@ impl ApplicationHandler for App {
             {
                 self.action(Hit::Paste)
             }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state.is_pressed()
+                    && event.logical_key == winit::keyboard::NamedKey::Escape =>
+            {
+                self.action(Hit::Close)
+            }
             WindowEvent::Resized(_) => {}
             _ => return,
         }
@@ -263,9 +351,15 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     .into_iter()
     .enumerate()
     {
+        if i != 3 {
+            view.covers.insert(i as u64, fixture(i));
+        }
         view.jobs.push(Snapshot {
             id: i as u64,
             backend: yt_download::Backend::YtDlp,
+            resolved_format: Some("1920×1080 · avc1 · aac".into()),
+            source_host: Some("example.org".into()),
+            format: Some("137+ba".into()),
             title: Some(name.into()),
             destination: format!("Downloads/{name}.mkv").into(),
             state,
@@ -284,7 +378,56 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     assert_eq!(view.hit(), Some(Hit::Control(0, Action::Pause)));
     view.filter = 2;
     gpu.capture(&view.draw(896., 560.), &dir.join("held.png"));
+    view.selected = Some(0);
+    gpu.capture(&view.draw(896., 560.), &dir.join("inspector.png"));
+    view.draft = Some(Draft::from_info(
+        "https://example.org/watch".into(),
+        yt_download::Inspection {
+            metadata: serde_json::json!({"title":"Night trains across Norway"}),
+            formats: serde_json::json!([
+ {"format_id":"140","vcodec":"none","acodec":"aac","ext":"m4a"},
+ {"format_id":"22","height":720,"vcodec":"avc1","acodec":"aac","ext":"mp4"},
+ {"format_id":"137","height":1080,"vcodec":"avc1","acodec":"none","ext":"mp4"},
+ {"format_id":"313","height":2160,"vcodec":"vp9","acodec":"none","ext":"webm"}]),
+        },
+    ));
+    view.draft.as_mut().unwrap().image = Some(fixture(0));
+    gpu.capture(&view.draw(896., 560.), &dir.join("formats.png"));
     Ok(())
+}
+
+// Synthetic landscape artwork for offscreen fixtures only.
+fn fixture(index: usize) -> figleaf::Image {
+    let mut pixels = vec![];
+    let sky = [
+        [68., 105., 170.],
+        [193., 88., 82.],
+        [48., 144., 150.],
+        [0.; 3],
+        [175., 110., 165.],
+    ][index];
+    for y in 0..180 {
+        for x in 0..320 {
+            let (a, b) = (x as f32, y as f32);
+            let mut col = sky.map(|v| (v + b * 0.72) as u8);
+            if (a - 225. + index as f32 * 25.).powi(2) + (b - 61.).powi(2) < 24. * 24. {
+                col = [255, 226, 176]
+            }
+            for layer in 0..4 {
+                let l = layer as f32;
+                if b > 90.
+                    + 18. * l
+                    + 24. * (a / 55. + l + index as f32).sin()
+                    + 8. * (a / 14. + 2. * l).cos()
+                {
+                    col = sky.map(|v| (v * (0.77 - 0.19 * l)) as u8);
+                }
+            }
+            pixels.extend(col);
+            pixels.push(255);
+        }
+    }
+    figleaf::Image::new([320, 180], pixels)
 }
 
 #[test]
@@ -299,6 +442,9 @@ fn controls_follow_filtered_jobs() {
                 State::Queued
             },
             backend: yt_download::Backend::YtDlp,
+            resolved_format: Some("1920×1080 · avc1 · aac".into()),
+            source_host: Some("example.org".into()),
+            format: Some("137+ba".into()),
             title: None,
             destination: "example.mkv".into(),
             error: None,

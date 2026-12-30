@@ -39,6 +39,8 @@ struct Job {
     browser: Option<String>,
     state: State,
     title: Option<String>,
+    #[serde(default)]
+    resolved_format: Option<String>,
     identity: Option<String>,
     archive: Option<PathBuf>,
     #[serde(default)]
@@ -150,6 +152,7 @@ impl Store {
                 browser,
                 state: Queued,
                 title: None,
+                resolved_format: None,
                 identity: None,
                 archive: None,
                 again: false,
@@ -324,6 +327,9 @@ pub struct Snapshot {
     pub backend: Backend,
     pub destination: PathBuf,
     pub title: Option<String>,
+    pub resolved_format: Option<String>,
+    pub source_host: Option<String>,
+    pub format: Option<String>,
     pub progress: Option<Progress>,
     pub error: Option<String>,
     pub published: bool,
@@ -335,7 +341,17 @@ pub struct Inspection {
 /// Ask yt-dlp for public metadata and format descriptions. Blocks on network I/O.
 pub fn inspect(url: &str) -> Result<Inspection> {
     validate_url(url)?;
-    engine::inspect(url)
+    engine::inspect(url, None)
+}
+
+/// Inspect one link and ask yt-dlp for artwork in an empty temporary directory.
+pub fn inspect_with_artwork(url: &str, dir: &Path) -> Result<Inspection> {
+    validate_url(url)?;
+    ensure!(
+        dir.read_dir()?.next().is_none(),
+        "expected an empty artwork directory"
+    );
+    engine::inspect(url, Some(dir))
 }
 
 /// Cloneable, thread-safe handle. Clones share change notifications.
@@ -364,6 +380,10 @@ impl Manager {
             subscribers: Default::default(),
         })))
     }
+    /// Local, profile-specific cache for disposable client artwork.
+    pub fn artwork_dir(&self) -> PathBuf {
+        self.0.directory.join("artwork")
+    }
     pub fn enqueue(&self, request: Download) -> Result<u64> {
         self.0.add(request)
     }
@@ -377,6 +397,11 @@ impl Manager {
                     backend: j.backend,
                     destination: j.dest.clone(),
                     title: j.title.clone(),
+                    resolved_format: j.resolved_format.clone(),
+                    source_host: url::Url::parse(&j.url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_owned)),
+                    format: j.format.clone(),
                     progress: j.progress.as_deref().and_then(Progress::parse),
                     error: j.error.clone(),
                     published: j.published,

@@ -107,15 +107,27 @@ fn ytdlp() -> Command {
     ]);
     c
 }
-const META: &str = "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration})j";
-pub(super) fn inspect(url: &str) -> Result<Inspection> {
-    let out = ytdlp()
+const META: &str =
+    "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration,resolution,vcodec,acodec})j";
+pub(super) fn inspect(url: &str, artwork: Option<&Path>) -> Result<Inspection> {
+    let mut cmd = ytdlp();
+    if let Some(dir) = artwork {
+        cmd.current_dir(dir).args([
+            "--no-simulate",
+            "--skip-download",
+            "--write-thumbnail",
+            "--output",
+            "cover.%(ext)s",
+        ]);
+    } else {
+        cmd.arg("--simulate");
+    }
+    let out = cmd
         .args([
-            "--simulate",
             "--print",
             META,
             "--print",
-            "%(formats.:.{format_id,ext,width,height,acodec,vcodec})j",
+            "%(formats.:.{format_id,ext,width,height,acodec,vcodec,fps,filesize,has_drm})j",
             "--",
             url,
         ])
@@ -208,6 +220,14 @@ impl Engine for Backend {
                     "media identity changed"
                 );
                 w.db.job(j.id, true, |job| {
+                    let details = ["resolution", "vcodec", "acodec"]
+                        .iter()
+                        .filter_map(|k| data[k].as_str())
+                        .filter(|s| !matches!(*s, "none" | "unknown"))
+                        .map(|s| s.split('.').next().unwrap_or(s))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    job.resolved_format = (!details.is_empty()).then_some(details);
                     job.title = data["title"].as_str().map(String::from);
                     job.identity = Some(id.clone());
                     job.archive = archive.clone();

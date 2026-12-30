@@ -119,10 +119,18 @@ test needs an importable yt_dlp in the helper environment.
 On macOS with the sibling `../figleaf` checkout, run
 `cargo run --features ui --bin yt-download-ui`. The window shares the CLI
 queue. Use Run queue to start existing jobs. Paste URL (Command-V) reads
-one link, asks for an MKV destination and starts the queue with two workers.
+one link and inspects its formats in the background. Choose Best available
+or a specific stream, then choose an MKV destination. Video-only streams
+are paired with the best audio when available. The queue starts with two workers.
+
+Click a row to inspect its source host, format, progress, destination and
+errors. Escape returns to the queue. New UI jobs cache available thumbnails
+under the queue profile’s artwork directory. Older jobs and links without
+artwork show a placeholder. Run `python3 -B tests/preview.py` to test
+poster extraction, caching and missing artwork on loopback.
 The × control cancels a transfer while retaining partial data. On hold
 includes paused, cancelled, failed and previously archived items.
 
-For synthetic offscreen empty, populated and filtered views, use
+For synthetic offscreen empty, populated, filtered, format and inspector views, use
 `cargo run --features ui --bin yt-download-ui -- --capture=/tmp/yt-download-views`.
 This mode skips the event loop, clipboard and real queue.
