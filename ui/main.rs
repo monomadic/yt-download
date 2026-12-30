@@ -1,214 +1,68 @@
 mod browser;
-mod preview;
-use preview::Draft;
+mod clock;
+mod controller;
+mod design;
 mod gpu;
+mod preview;
+#[cfg(test)]
+mod tests;
 mod titlebar;
 mod view;
-use anyhow::{Result, ensure};
+use anyhow::Result;
+use controller::{Last, Task, Update};
 use gpu::Gpu;
 use std::{
-    process::Command,
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
-use view::{Hit, View};
+use view::{Adding, Hit, View};
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
+    dpi::{LogicalPosition, LogicalSize},
     event::*,
     event_loop::*,
     platform::macos::WindowAttributesExtMacOS,
     window::{Window, WindowId},
 };
-use yt_download::{Action, Download, Manager, Snapshot, State};
+use yt_download::{Manager, Snapshot, State};
 
-/// The window's opening size: the design's 680-point width and five rows.
-const SIZE: [f32; 2] = [680., 416.];
+/// The design's window sizes: the queue alone, then with the preview.
+const QUEUE: [f32; 2] = [680., 640.];
+const QUEUE_LEAST: [f32; 2] = [640., 360.];
+const PREVIEW: [f32; 2] = [1040., 640.];
+const PREVIEW_LEAST: [f32; 2] = [800., 480.];
 
-fn enqueue(manager: &Manager, draft: &Draft, index: usize) -> Result<bool> {
-    let output=Command::new("osascript").args(["-e",r#"POSIX path of (choose file name with prompt "Save download as" default name "Video.mkv" default location (path to downloads folder))"#]).output()?;
-    if !output.status.success() {
-        ensure!(
-            String::from_utf8_lossy(&output.stderr).contains("-128"),
-            "Could not open the save dialog"
-        );
-        return Ok(false);
-    }
-    let mut dest = String::from_utf8(output.stdout)?.trim_end().to_owned();
-    if !dest.ends_with(".mkv") {
-        dest.push_str(".mkv")
-    }
-    let mut request = Download::new(&draft.url, dest);
-    request.format = draft.options[index].1.clone();
-    let id = manager.enqueue(request)?;
-    if let Some(img) = &draft.image {
-        let _ = preview::save(manager, id, img);
-    }
-    Ok(true)
-}
-enum Update {
-    Queue(Vec<Snapshot>, String),
-    Cover(u64, figleaf::Image),
-    Draft(Draft),
-    Close,
-}
-fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update>) {
-    let mut task: Option<thread::JoinHandle<Result<()>>> = None;
-    let mut start = false;
-    let mut message = String::new();
-    let mut previous = None;
-    let mut known = std::collections::HashSet::new();
-    let mut draft: Option<Draft> = None;
-    let mut loading: Option<thread::JoinHandle<Result<Draft>>> = None;
-    loop {
-        match rx.recv_timeout(Duration::from_millis(300)) {
-            Ok(hit) => {
-                message.clear();
-                let result = (|| -> Result<bool> {
-                    match hit {
-                        Hit::Setup => {
-                            let path = browser::install(&browser::home()?)?;
-                            Command::new("open").arg(path).spawn()?;
-                            message="Extensions → Developer mode → Load unpacked → select the extension folder.".into();
-                            Ok(false)
-                        }
-                        Hit::Paste => {
-                            if loading.is_none() && draft.is_none() {
-                                message = "Reading formats…".into();
-                                loading = Some(thread::spawn(Draft::load));
-                            }
-                            Ok(false)
-                        }
-                        Hit::Close => {
-                            draft = None;
-                            Ok(false)
-                        }
-                        Hit::Choose(index) => {
-                            if let Some(d) = &draft
-                                && index < d.options.len()
-                                && enqueue(&manager, d, index)?
-                            {
-                                draft = None;
-                                let _ = tx.send(Update::Close);
-                                return Ok(true);
-                            }
-                            Ok(false)
-                        }
-                        Hit::Run => Ok(true),
-                        Hit::Control(id, a) => {
-                            manager.control(id, a)?;
-                            Ok(matches!(
-                                a,
-                                Action::Retry
-                                    | Action::RetryWithJar
-                                    | Action::Again
-                                    | Action::Resume
-                            ))
-                        }
-                        Hit::Reveal(id) => {
-                            if let Some(j) = manager
-                                .snapshot()?
-                                .iter()
-                                .find(|j| j.id == id && j.state == State::Done)
-                            {
-                                ensure!(
-                                    Command::new("open")
-                                        .arg("-R")
-                                        .arg(&j.destination)
-                                        .status()?
-                                        .success(),
-                                    "Could not reveal movie"
-                                );
-                            }
-                            Ok(false)
-                        }
-                        _ => Ok(false),
-                    }
-                })();
-                match result {
-                    Ok(run) => start |= run,
-                    Err(e) => message = e.to_string(),
-                }
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            Err(_) => {}
-        }
-        if task.as_ref().is_some_and(|t| t.is_finished())
-            && let Err(e) = task
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Worker stopped")))
-        {
-            message = e.to_string()
-        }
-        if start && task.is_none() {
-            task = Some(manager.spawn(2));
-            start = false;
-        }
-        if loading.as_ref().is_some_and(|t| t.is_finished()) {
-            match loading
-                .take()
-                .unwrap()
-                .join()
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("Inspection stopped")))
-            {
-                Ok(d) => {
-                    message.clear();
-                    let _ = tx.send(Update::Draft(d.clone()));
-                    draft = Some(d);
-                }
-                Err(e) => message = e.to_string(),
-            }
-        }
-        let jobs = match manager.snapshot() {
-            Ok(j) => j,
-            Err(e) => {
-                message = e.to_string();
-                vec![]
-            }
-        };
-        for j in &jobs {
-            if known.insert(j.id)
-                && let Some(img) = preview::cached(&manager, j.id)
-            {
-                let _ = tx.send(Update::Cover(j.id, img));
-            }
-        }
-        let next = (jobs, message.clone());
-        if previous.as_ref() != Some(&next) {
-            if tx
-                .send(Update::Queue(next.0.clone(), next.1.clone()))
-                .is_err()
-            {
-                break;
-            }
-            previous = Some(next)
-        }
-    }
+fn logical([w, h]: [f32; 2]) -> LogicalSize<f32> {
+    LogicalSize::new(w, h)
 }
 struct App {
     view: View,
     window: Option<Arc<Window>>,
     gpu: Option<Gpu>,
-    tx: mpsc::Sender<Hit>,
+    tx: mpsc::Sender<Task>,
     rx: mpsc::Receiver<Update>,
     cmd: bool,
-    wheel: f32,
     pressed: Option<Hit>,
+    /// The download whose log is being followed.
+    watched: Option<u64>,
+    /// The size to return to when the preview closes, if opening it grew the window.
+    before: Option<LogicalSize<f32>>,
+    /// Numbers each link being read, so a cancelled one's answers are ignored.
+    reading: u64,
 }
 impl App {
+    fn send(&self, task: Task) {
+        let _ = self.tx.send(task);
+    }
     fn key(&mut self, event: &KeyEvent) {
         use winit::keyboard::{Key, NamedKey::*};
         let hit = if self.cmd {
-            if event.repeat {
-                return;
-            }
             match event.logical_key.to_text() {
+                _ if event.repeat => None,
                 Some("v") => Some(Hit::Paste),
                 Some("b") => Some(Hit::Setup),
-                Some("r") => Some(Hit::Run),
+                Some("r") => self.view.reveal(),
                 _ => None,
             }
         } else {
@@ -216,7 +70,7 @@ impl App {
                 Key::Named(ArrowUp) => return self.view.step(-1),
                 Key::Named(ArrowDown) => return self.view.step(1),
                 _ if event.repeat => None,
-                Key::Named(Escape) => Some(Hit::Close),
+                Key::Named(Escape) => self.view.escape(),
                 Key::Named(Enter) => self.view.enter(),
                 Key::Named(Space) => self.view.space(),
                 Key::Named(Backspace) => self.view.delete(),
@@ -227,33 +81,149 @@ impl App {
             self.action(hit)
         }
     }
-    fn action(&mut self, h: Hit) {
-        match h {
+    fn action(&mut self, hit: Hit) {
+        self.view.message.clear();
+        match hit {
             Hit::Select(id) => {
-                self.view.cursor = Some(id);
-                return;
+                self.view.select(id);
+                self.show(true);
             }
-            Hit::Inspect(id) => {
-                self.view.cursor = Some(id);
-                self.view.selected = Some(id);
-                return;
+            Hit::Toggle => self.show(!self.view.preview),
+            Hit::Paste if self.view.adding.is_some() => {}
+            Hit::Paste => {
+                self.reading += 1;
+                self.view.adding = Some(Adding::new(self.view.preview));
+                self.show(true);
+                self.send(Task::Read(self.reading));
             }
-            Hit::Close => {
-                self.view.selected = None;
-                self.view.draft = None;
+            Hit::Cancel => self.finish_adding(),
+            Hit::Choose(i) => {
+                if let Some(a) = &mut self.view.adding {
+                    a.choice = i;
+                }
             }
-            Hit::Paste if self.view.draft.is_some() => return,
-            _ => {}
+            Hit::Download => {
+                if let Some(a) = &self.view.adding
+                    && let Some(draft) = a.draft.clone()
+                {
+                    let (choice, folder) = (a.choice, self.view.folder.clone());
+                    self.view.last_format = draft.options.get(choice).map(|o| o.label.clone());
+                    self.send(Task::Add(Box::new(draft), choice, folder));
+                    self.finish_adding();
+                }
+            }
+            Hit::Folder => self.send(Task::Folder(self.view.folder.clone())),
+            Hit::Browsers => self.view.browsers = true,
+            Hit::Copy => self.send(Task::Copy(self.view.log_text())),
+            Hit::Control(id, action) => {
+                self.view.browsers = false;
+                self.send(Task::Control(id, action));
+            }
+            Hit::Remove(id) => self.send(Task::Remove(id)),
+            Hit::Open(id) => self.send(Task::Open(id)),
+            Hit::Reveal(id) => self.send(Task::Reveal(id)),
+            Hit::Setup => self.send(Task::Setup),
+            Hit::Dismiss => {}
         }
-        if let Hit::Filter(i) = h {
-            self.view.filter = i;
-            self.view.offset = 0;
-        } else {
-            if h == Hit::Paste {
-                self.view.filter = 0;
-                self.view.offset = 0;
+    }
+    fn finish_adding(&mut self) {
+        self.reading += 1;
+        if let Some(a) = self.view.adding.take() {
+            self.show(a.preview);
+        }
+    }
+    /// Show or hide the preview, growing the window for it and shrinking it back.
+    fn show(&mut self, preview: bool) {
+        if self.view.preview == preview {
+            return;
+        }
+        self.view.preview = preview;
+        let Some(w) = self.window.clone() else { return };
+        let scale = w.scale_factor();
+        let size = w.inner_size().to_logical::<f32>(scale);
+        let least = if preview { PREVIEW_LEAST } else { QUEUE_LEAST };
+        w.set_min_inner_size(Some(logical(least)));
+        let next = if preview {
+            if size.width >= PREVIEW[0] && size.height >= PREVIEW_LEAST[1] {
+                return;
             }
-            let _ = self.tx.send(h);
+            self.before = Some(size);
+            LogicalSize::new(
+                size.width.max(PREVIEW[0]),
+                size.height.max(PREVIEW_LEAST[1]),
+            )
+        } else {
+            let Some(before) = self.before.take() else {
+                return;
+            };
+            before
+        };
+        let place = w.outer_position().map(|p| p.to_logical::<f32>(scale));
+        let _ = w.request_inner_size(next);
+        // Keep the top left corner, unless that would push the preview off the screen.
+        if let Ok(mut place) = place {
+            if let Some(m) = w.current_monitor() {
+                let left = m.position().to_logical::<f32>(scale).x;
+                let right = left + m.size().to_logical::<f32>(scale).width;
+                place.x = place.x.min(right - next.width).max(left.min(place.x));
+            }
+            w.set_outer_position(LogicalPosition::new(place.x, place.y));
+        }
+    }
+    /// Take the controller's news. Returns whether there was any.
+    fn receive(&mut self) -> bool {
+        let mut any = false;
+        while let Ok(update) = self.rx.try_recv() {
+            any = true;
+            let v = &mut self.view;
+            match update {
+                Update::Queue(jobs) => v.set_jobs(jobs),
+                Update::Thumbnail(id, img) => {
+                    v.covers.insert(id, img);
+                }
+                Update::Picture(id, img) => {
+                    if v.cursor == Some(id) {
+                        v.picture = Some((id, img));
+                    }
+                }
+                Update::Size(id, n) => {
+                    v.sizes.insert(id, n);
+                }
+                Update::Log(id, log) => v.log = Some((id, log)),
+                Update::Message(m) => v.message = m,
+                Update::Added(id) => v.cursor = Some(id),
+                Update::Folder(folder) => v.folder = folder,
+                Update::Host(n, host) if n == self.reading => {
+                    if let Some(a) = &mut v.adding {
+                        a.host = host;
+                    }
+                }
+                Update::Line(n, line) if n == self.reading => {
+                    if let Some(a) = &mut v.adding {
+                        a.log.push(line);
+                    }
+                }
+                Update::Read(n, Ok(draft)) if n == self.reading => {
+                    if let Some(a) = &mut v.adding {
+                        a.choice = draft.preferred(v.last_format.as_deref());
+                        a.draft = Some(*draft);
+                    }
+                }
+                Update::Read(n, Err(e)) if n == self.reading => {
+                    v.message = e;
+                    self.finish_adding();
+                }
+                Update::Host(..) | Update::Line(..) | Update::Read(..) => {}
+            }
+        }
+        any
+    }
+    /// Follow the log of whichever download the preview shows.
+    fn watch(&mut self) {
+        let shown = self.view.cursor.filter(|_| self.view.preview);
+        if shown != self.watched {
+            self.watched = shown;
+            self.send(Task::Watch(shown));
         }
     }
 }
@@ -269,8 +239,8 @@ impl ApplicationHandler for App {
                     .with_title_hidden(true)
                     .with_titlebar_transparent(true)
                     .with_fullsize_content_view(true)
-                    .with_inner_size(LogicalSize::new(SIZE[0], SIZE[1]))
-                    .with_min_inner_size(LogicalSize::new(640, 360)),
+                    .with_inner_size(logical(QUEUE))
+                    .with_min_inner_size(logical(QUEUE_LEAST)),
             )
             .unwrap(),
         );
@@ -279,25 +249,11 @@ impl ApplicationHandler for App {
         self.window = Some(w)
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
-        for update in self.rx.try_iter() {
-            match update {
-                Update::Draft(d) => {
-                    self.view.draft = Some(d);
-                    self.view.selected = None;
-                    self.view.choice = 0;
-                }
-                Update::Close => self.view.draft = None,
-                Update::Cover(id, img) => {
-                    self.view.covers.insert(id, img);
-                }
-                Update::Queue(jobs, msg) => {
-                    self.view.jobs = jobs.into_iter().rev().collect();
-                    self.view.message = msg;
-                }
-            }
-            if let Some(w) = &self.window {
-                w.request_redraw()
-            }
+        let news = self.receive();
+        self.watch();
+        self.view.now = clock::now();
+        if news && let Some(w) = &self.window {
+            w.request_redraw()
         }
         el.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(150),
@@ -310,8 +266,9 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
                 let size = w.inner_size().to_logical::<f32>(scale);
-                let canvas = self.view.draw(size.width, size.height);
-                self.gpu.as_mut().unwrap().draw(&canvas, &w);
+                let gpu = self.gpu.as_mut().unwrap();
+                let canvas = self.view.draw(size.width, size.height, &mut gpu.text);
+                gpu.draw(&canvas, &w);
                 return;
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -337,14 +294,10 @@ impl ApplicationHandler for App {
                     self.action(hit)
                 }
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                self.wheel -= match delta {
-                    MouseScrollDelta::LineDelta(_, y) => y,
-                    MouseScrollDelta::PixelDelta(p) => (p.y / scale / 64.) as f32,
-                };
-                self.view.scroll(self.wheel as isize);
-                self.wheel = self.wheel.fract();
-            }
+            WindowEvent::MouseWheel { delta, .. } => self.view.scroll(match delta {
+                MouseScrollDelta::LineDelta(_, y) => -y * 32.,
+                MouseScrollDelta::PixelDelta(p) => -(p.y / scale) as f32,
+            }),
             WindowEvent::ModifiersChanged(m) => self.cmd = m.state().super_key(),
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 self.key(&event)
@@ -365,120 +318,233 @@ fn main() -> Result<()> {
             println!("{}", browser::install(&browser::home()?)?.display());
             return Ok(());
         }
+        Some(s) if s.starts_with("--capture=") => {
+            return capture(std::path::Path::new(&s[10..]));
+        }
         _ => {}
     }
-
-    if let Some(dir) = std::env::args()
-        .nth(1)
-        .filter(|s| s.starts_with("--capture="))
-    {
-        return capture(std::path::Path::new(&dir[10..]));
-    }
     let manager = Manager::open_default()?;
-    let (tx, commands) = mpsc::channel();
+    let last = Last::load(&manager);
+    let mut view = View::default();
+    view.now = clock::now();
+    view.last_format = last.format;
+    view.folder = match last.folder.filter(|f| f.is_dir()) {
+        Some(folder) => folder,
+        None => browser::home()?.join("Downloads"),
+    };
+    let (tx, tasks) = mpsc::channel();
     let (updates, rx) = mpsc::channel();
-    thread::spawn(move || controller(manager, commands, updates));
+    thread::spawn(move || controller::control(manager, tasks, updates));
     EventLoop::new()?.run_app(&mut App {
-        view: View::default(),
+        view,
         window: None,
         gpu: None,
         tx,
         rx,
         cmd: false,
-        wheel: 0.,
         pressed: None,
+        watched: None,
+        before: None,
+        reading: 0,
     })?;
     Ok(())
 }
+/// Draw the design's screens offscreen with made-up downloads. Touches neither
+/// the clipboard nor the real queue.
 fn capture(dir: &std::path::Path) -> Result<()> {
-    use State::*;
+    use yt_download::{LogLine, Progress};
+    // SAFETY: nothing else is running yet.
+    unsafe { std::env::set_var("TZ", "UTC") };
     std::fs::create_dir_all(dir)?;
-    let mut gpu = Gpu::new(None);
-    let mut view = View::default();
-    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("empty.png"));
-    for (i, (name, state)) in [
-        ("Night trains across Norway", Running),
-        ("Colour grading workshop", Paused),
-        ("The lighthouse keeper", Queued),
-        ("Field recordings • Session 04", Failed),
-        ("A walk through Kyoto", Done),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if i != 3 {
-            view.covers.insert(i as u64, fixture(i));
+    let now = 1_793_698_761; // 3 November 2026, 9:39:21
+    let small = [320, 180];
+    let jobs = |view: &mut View| {
+        view.now = now;
+        view.folder = browser::home().unwrap().join("Movies/Downloads");
+        for (id, title, state, host, size, codec) in [
+            (
+                6,
+                "Building a tiny studio in the woods",
+                State::Running,
+                "youtube.com",
+                1080,
+                "avc1",
+            ),
+            (
+                7,
+                "The art of slow travel",
+                State::Running,
+                "youtube.com",
+                1080,
+                "avc1",
+            ),
+            (
+                8,
+                "Field recordings, session four",
+                State::Queued,
+                "youtube.com",
+                1080,
+                "avc1",
+            ),
+            (
+                5,
+                "A night on the Bergen line",
+                State::Failed,
+                "vimeo.com",
+                1080,
+                "avc1",
+            ),
+            (
+                4,
+                "Notes on designing small tools",
+                State::Done,
+                "youtube.com",
+                1080,
+                "avc1",
+            ),
+            (
+                3,
+                "Morning light over the harbour",
+                State::Done,
+                "vimeo.com",
+                2160,
+                "vp9",
+            ),
+        ] {
+            view.covers.insert(id, fixture(id as usize % 5, small));
+            view.jobs.push(Snapshot {
+                id,
+                backend: yt_download::Backend::YtDlp,
+                resolved_format: Some(format!("{}x{size} · {codec} · aac", size * 16 / 9)),
+                source_host: Some(host.into()),
+                format: None,
+                title: Some(title.into()),
+                destination: view.folder.join(format!("{title}.mkv")),
+                state,
+                error: (state == State::Failed)
+                    .then(|| "Site requires sign-in. Refresh Cookie Jar.".into()),
+                published: state == State::Done,
+                progress: (state == State::Running).then_some(Progress {
+                    bytes: if id == 6 { 412_000_000 } else { 310_000_000 },
+                    total: Some(if id == 6 { 606_000_000 } else { 912_000_000 }),
+                    bytes_per_second: Some(if id == 6 { 8_400_000. } else { 10_200_000. }),
+                    eta_seconds: Some(if id == 6 { 120 } else { 360 }),
+                }),
+                duration: Some(400.),
+                uploaded: Some("20261012".into()),
+                finished: match id {
+                    4 => Some(now + 160),
+                    3 => Some(now - 86400),
+                    _ => None,
+                },
+            });
         }
-        view.jobs.push(Snapshot {
-            id: i as u64,
-            backend: yt_download::Backend::YtDlp,
-            resolved_format: Some("1920×1080 · avc1 · aac".into()),
-            source_host: Some("example.org".into()),
-            format: Some("137+ba".into()),
-            title: Some(name.into()),
-            destination: format!("Downloads/{name}.mkv").into(),
-            state,
-            error: (state == Failed).then(|| "yt-dlp extraction failed".into()),
-            published: state == Done,
-            progress: (i < 2).then_some(yt_download::Progress {
-                bytes: if i == 0 { 681000000 } else { 240000000 },
-                total: Some(1120000000),
-                bytes_per_second: Some(8200000.),
-                eta_seconds: Some(54),
-            }),
-        });
-    }
-    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("queue.png"));
-    view.mouse = (600., 80.);
-    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("hover.png"));
-    assert_eq!(view.hit(), Some(Hit::Control(0, Action::Pause)));
-    view.mouse = (0., 0.);
-    view.message = "Reading formats…".into();
-    gpu.capture(
-        &view.draw(640., 360.),
-        [640., 360.],
-        &dir.join("narrow.png"),
-    );
+        view.sizes.extend([(4, 606_000_000), (3, 1_200_000_000)]);
+        view.cursor = Some(6);
+    };
+    let log = |lines: &[&str]| -> Vec<LogLine> {
+        let count = lines.len() as u64;
+        let line = |(i, text): (usize, &&str)| LogLine {
+            at: now - 7 * (count - i as u64),
+            text: (*text).into(),
+        };
+        lines.iter().enumerate().map(line).collect()
+    };
+    let start = [
+        "[youtube] Reading the link",
+        "[youtube] Downloading webpage",
+        "[youtube] Downloading player details",
+        "[info] Downloading 1 format(s): 137+140",
+        "[info] Downloading subtitles: en",
+        "[download] Destination: movie.f137.mp4",
+    ];
+    let mut gpu = Gpu::new(None);
+    let mut shot = |view: &mut View, size: [f32; 2], name: &str| {
+        let canvas = view.draw(size[0], size[1], &mut gpu.text);
+        gpu.capture(&canvas, size, &dir.join(format!("{name}.png")));
+    };
+    let mut view = View::default();
+    shot(&mut view, PREVIEW_LEAST, "8-empty");
+    jobs(&mut view);
+    shot(&mut view, QUEUE, "1-queue");
+    view.message = "Copy one video link first, then add it.".into();
+    shot(&mut view, QUEUE_LEAST, "10-smallest-queue");
     view.message.clear();
-    view.filter = 2;
-    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("held.png"));
-    view.selected = Some(3);
-    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("failed.png"));
-    view.selected = Some(0);
-    gpu.capture(
-        &view.draw(SIZE[0], SIZE[1]),
-        SIZE,
-        &dir.join("inspector.png"),
-    );
-    view.draft = Some(Draft::from_info(
-        "https://example.org/watch".into(),
-        yt_download::Inspection {
-            metadata: serde_json::json!({"title":"Night trains across Norway"}),
-            formats: serde_json::json!([
- {"format_id":"140","vcodec":"none","acodec":"aac","ext":"m4a"},
- {"format_id":"22","height":720,"vcodec":"avc1","acodec":"aac","ext":"mp4"},
- {"format_id":"137","height":1080,"vcodec":"avc1","acodec":"none","ext":"mp4"},
- {"format_id":"313","height":2160,"vcodec":"vp9","acodec":"none","ext":"webm"}]),
-        },
+    view.preview = true;
+    view.picture = Some((6, fixture(1, [1280, 720])));
+    view.log = Some((6, log(&start)));
+    shot(&mut view, PREVIEW, "2-downloading");
+    shot(&mut view, PREVIEW_LEAST, "9-smallest");
+    shot(&mut view, [1440., 860.], "11-large");
+    view.jobs[0].state = State::Paused;
+    shot(&mut view, PREVIEW, "12-paused");
+    view.jobs[0].state = State::Running;
+    view.select(8);
+    shot(&mut view, PREVIEW, "3-waiting");
+    view.select(4);
+    let mut done = start.to_vec();
+    done.extend([
+        "[download] Destination: movie.f140.m4a",
+        "[Merger] Merging formats into \"movie.mkv\"",
+        "[Metadata] Adding metadata to \"movie.mkv\"",
+        "Saved in ~/Movies/Downloads",
+    ]);
+    view.log = Some((4, log(&done)));
+    shot(&mut view, PREVIEW, "4-finished");
+    view.select(5);
+    view.log = Some((
+        5,
+        log(&[
+            "[vimeo] Reading the link",
+            "[vimeo] Downloading webpage",
+            "ERROR: [vimeo] This video is only available to signed-in viewers",
+            "Stopped. Site requires sign-in.",
+        ]),
     ));
-    view.draft.as_mut().unwrap().image = Some(fixture(0));
-    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("formats.png"));
+    shot(&mut view, PREVIEW, "5-failed");
+    view.browsers = true;
+    shot(&mut view, PREVIEW_LEAST, "13-other-browsers");
+    let mut adding = Adding::new(true);
+    adding.host = "youtube.com".into();
+    adding.log = log(&start[..3]);
+    view.adding = Some(adding);
+    shot(&mut view, PREVIEW, "6-reading");
+    let mut draft = preview::Draft::from_info(
+        "https://youtube.com/watch".into(),
+        yt_download::Inspection {
+            metadata: serde_json::json!({"title":"A week in the high cabin","duration":724}),
+            formats: serde_json::json!([
+ {"format_id":"140","vcodec":"none","acodec":"aac","filesize":6_000_000},
+ {"format_id":"135","height":480,"vcodec":"avc1","acodec":"none","filesize":160_000_000},
+ {"format_id":"136","height":720,"vcodec":"avc1","acodec":"none","filesize":304_000_000},
+ {"format_id":"137","height":1080,"vcodec":"avc1","acodec":"none","filesize":600_000_000},
+ {"format_id":"313","height":2160,"vcodec":"vp9","acodec":"none","filesize":2_100_000_000u64}]),
+        },
+    );
+    draft.picture = Some(fixture(4, [1280, 720]));
+    if let Some(a) = &mut view.adding {
+        a.choice = draft.preferred(Some("1080p"));
+        a.draft = Some(draft);
+    }
+    shot(&mut view, PREVIEW, "7-ready");
+    shot(&mut view, PREVIEW_LEAST, "14-ready-smallest");
     Ok(())
 }
 
 // Synthetic landscape artwork for offscreen fixtures only.
-fn fixture(index: usize) -> figleaf::Image {
+fn fixture(index: usize, [w, h]: [u32; 2]) -> figleaf::Image {
     let mut pixels = vec![];
     let sky = [
         [68., 105., 170.],
         [193., 88., 82.],
         [48., 144., 150.],
-        [0.; 3],
+        [96., 84., 150.],
         [175., 110., 165.],
     ][index];
-    for y in 0..180 {
-        for x in 0..320 {
-            let (a, b) = (x as f32, y as f32);
+    for y in 0..h {
+        for x in 0..w {
+            let to = 320. / w as f32;
+            let (a, b) = (x as f32 * to, y as f32 * to);
             let mut col = sky.map(|v| (v + b * 0.72) as u8);
             if (a - 225. + index as f32 * 25.).powi(2) + (b - 61.).powi(2) < 24. * 24. {
                 col = [255, 226, 176]
@@ -497,97 +563,5 @@ fn fixture(index: usize) -> figleaf::Image {
             pixels.push(255);
         }
     }
-    figleaf::Image::new([320, 180], pixels)
-}
-
-#[test]
-fn controls_follow_filtered_jobs() {
-    let mut v = View::default();
-    for id in 1..=12 {
-        let state = if id % 2 == 0 {
-            State::Paused
-        } else {
-            State::Queued
-        };
-        v.jobs.push(job(id, state));
-    }
-    // Hovering a row reveals its buttons; elsewhere on it, a click selects.
-    v.mouse = (590., 80.);
-    v.draw(680., 320.);
-    assert_eq!(v.hit(), Some(Hit::Control(1, Action::Pause)));
-    v.mouse = (300., 80.);
-    assert_eq!(v.hit(), Some(Hit::Inspect(1)));
-    v.mouse = (300., 142.);
-    assert_eq!(v.hit(), Some(Hit::Select(2)));
-    v.filter = 2;
-    v.mouse = (590., 80.);
-    v.draw(680., 320.);
-    assert_eq!(v.hit(), Some(Hit::Control(2, Action::Resume)));
-    v.scroll(99);
-    v.mouse = (650., 204.);
-    v.draw(680., 320.);
-    assert_eq!(v.hit(), Some(Hit::Control(12, Action::Cancel)));
-    v.filter = 3;
-    v.draw(680., 320.);
-    assert_eq!(v.hit(), None);
-}
-
-#[test]
-fn keys_follow_the_highlight() {
-    let mut v = View::default();
-    v.draw(680., 320.);
-    v.step(1);
-    assert_eq!((v.enter(), v.space(), v.delete()), (None, None, None));
-    for (id, state) in [
-        State::Running,
-        State::Paused,
-        State::Done,
-        State::Failed,
-        State::Queued,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        v.jobs.push(job(id as u64, state));
-    }
-    v.draw(680., 320.);
-    assert_eq!(v.enter(), Some(Hit::Control(0, Action::Pause)));
-    assert_eq!(v.delete(), Some(Hit::Control(0, Action::Cancel)));
-    v.step(2);
-    assert_eq!((v.enter(), v.delete()), (Some(Hit::Reveal(2)), None));
-    assert_eq!(v.space(), Some(Hit::Inspect(2)));
-    // The highlight stops at the end and stays visible.
-    v.step(9);
-    v.draw(680., 320.);
-    assert_eq!((v.cursor, v.offset), (Some(4), 2));
-    // Details follow the highlight and Space closes them.
-    v.selected = v.cursor;
-    v.step(-1);
-    v.draw(680., 320.);
-    assert_eq!((v.selected, v.space()), (Some(3), Some(Hit::Close)));
-    assert_eq!(v.enter(), Some(Hit::Control(3, Action::Retry)));
-    // A filter that hides the highlighted job moves the highlight.
-    v.selected = None;
-    v.filter = 3;
-    assert_eq!(v.enter(), None);
-    v.offset = 0;
-    v.draw(680., 320.);
-    assert_eq!(v.enter(), Some(Hit::Reveal(2)));
-}
-
-#[cfg(test)]
-fn job(id: u64, state: State) -> Snapshot {
-    Snapshot {
-        id,
-        state,
-        backend: yt_download::Backend::YtDlp,
-        resolved_format: None,
-        source_host: None,
-        format: None,
-        title: None,
-        destination: "example.mkv".into(),
-        error: None,
-        progress: None,
-        published: false,
-    }
+    figleaf::Image::new([w, h], pixels)
 }

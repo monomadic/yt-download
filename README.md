@@ -43,6 +43,8 @@ states, destination, title, numeric progress, publication status and errors.
 Notifications coalesce and cover the manager and its clones. Refresh
 separately for edits from another process. Use `manager.control(id, Action::Pause)?`
 or the corresponding Resume, Cancel, Retry or Again action.
+`manager.log(id)?` reads a job's cleaned log. `manager.remove(id)?` forgets a job
+that is not waiting or running, and keeps its movie.
 
 Queue operations can block on disk, and `yt_download::inspect(url)` can
 block on the network. Keep these on a background thread. Join the runner
@@ -132,32 +134,50 @@ test needs an importable yt_dlp in the helper environment.
 
 On macOS with the sibling `../figleaf` checkout, run
 `cargo run --features ui --bin yt-download-ui`. The window shares the CLI
-queue. Run (Command-R) starts existing jobs. Paste URL (Command-V) reads
-one link and inspects its formats in the background. Choose Best available
-or a specific stream, then choose an MKV destination. Video-only streams
-are paired with the best audio when available. The queue starts with two workers.
+queue. Waiting downloads start by themselves, two at a time.
 
-The up and down arrows move the highlight. Return runs the highlighted
-download's main action: Pause, Resume, Retry, Get again or Reveal. Delete
-cancels it. Space shows its source host, format, progress, destination and
-errors, and Space or Escape returns to the queue. The commands along the
-bottom can also be clicked. Click a row to highlight it, click it again for
-details, or point at it for its buttons.
+Click a download to show its preview beside the queue: its picture, progress
+or file details, and its log. The button at the top right, Space or Escape
+hides the preview and leaves the queue alone.
 
-The look follows the Figma design named in `ui/view.rs`. New UI jobs cache available thumbnails
-under the queue profile’s artwork directory. Older jobs and links without
-artwork show a placeholder. Run `python3 -B tests/preview.py` to test
-poster extraction, caching and missing artwork on loopback.
-Cancelling a transfer (Delete or ×) stops it while retaining partial data. On hold
-includes paused, cancelled, failed and previously archived items.
+| Key | Does |
+|---|---|
+| Up, Down | Select a download, or a format while adding a link |
+| Return | Pause, Resume, Retry, Download again or Open |
+| Space | Show or hide the preview |
+| Delete | Cancel an unfinished download, remove any other from the list |
+| Command-V | Read the link on the clipboard, then offer its formats |
+| Command-R | Show a finished download in Finder |
+| Command-B | Set up the browser extension |
 
-For synthetic offscreen empty, populated, filtered, format and inspector views, use
+A link's formats are listed by resolution, best first, then audio only.
+Video is paired with the best audio. The app remembers the last format and
+folder. Cancelling keeps partial data, so trying again can continue from it.
+Removing deletes the download's partial data, log and artwork, but never the
+saved movie.
+
+When a site wants a sign-in, the preview offers to retry with the sign-in from
+Safari, Chrome, Brave or Firefox, or with Cookie Jar. macOS lets the app read
+Safari's only with Full Disk Access.
+
+The log is yt-dlp's own output with links, media IDs, tokens, cookies and the home folder's
+path taken out. It is kept in `logs` in the queue profile and is readable only
+by you. Artwork is kept beside it. A finished download without artwork uses a
+frame of the movie.
+
+The window is drawn with figleaf from the Figma design named in
+[ui/design/mod.rs](ui/design/mod.rs), whose modules figleaf's exporter wrote.
+Do not edit them. `ui/view.rs` arranges them.
+
+Run `python3 -B tests/preview.py` to test artwork on loopback. To draw every
+screen offscreen with made-up downloads, use
 `cargo run --features ui --bin yt-download-ui -- --capture=/tmp/yt-download-views`.
 This mode skips the event loop, clipboard and real queue.
 
 ## Chrome and Brave on macOS
 
-1. Click **Browser** (Command-B) in the Figleaf client. It installs a private copy
+1. Press Command-B in the Figleaf client, or click **Set up browser** while the
+   queue is empty. It installs a private copy
    of the helper and extension under `~/Library/Application Support/yt-download`,
    registers the native host for Chrome and Brave, and opens the extension
    folder. The CLI equivalent is `target/debug/yt-download-ui --setup-browser`.
@@ -190,7 +210,7 @@ framing and queue submission in a temporary home with downloads locked.
 Run `cargo bundle --install` from this checkout with Xcode command line
 tools and librsvg (`rsvg-convert`) installed. This builds a locally signed
 release in `/Applications/yt-download.app`. Run `cargo bundle` without
-flags to build only. Use Browser again after each upgrade to update
+flags to build only. Press Command-B again after each upgrade to update
 the standalone native helper.
 
 ### Cookie Jar
@@ -204,8 +224,8 @@ send without cookies.
 Writing the jar needs the separate `local.cookie_jar` native host, registered
 to accept this extension's ID. yt-dlp's `--cookies` setting must point at the
 same file. Each job uses its own temporary copy, so send again to refresh a
-session. Run `node tests/extension.mjs` to check the combined flow. For a failed job, open
-its details and choose Retry with Cookie Jar to reuse its destination. Pasted
+session. Run `node tests/extension.mjs` to check the combined flow. For a failed job, show
+its preview, then choose another browser and Cookie Jar to reuse its destination. Pasted
 links and jobs without a cookie choice use the jar too, so plain Retry works
 after refreshing it.
 Reload the unpacked extension after updating its files.

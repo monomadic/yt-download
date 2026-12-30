@@ -10,8 +10,33 @@ pub struct Gpu {
     device: Device,
     queue: Queue,
     renderer: Renderer,
-    text: CoreText,
+    pub text: CoreText,
     surface: Option<(Surface<'static>, SurfaceConfiguration)>,
+}
+/// The system font at the design's three weights: regular, semibold and medium.
+pub fn fonts() -> CoreText {
+    let bytes = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
+    CoreText::new(&[
+        Some(FontSource {
+            bytes: &bytes,
+            axes: &[],
+        }),
+        Some(FontSource {
+            bytes: &bytes,
+            axes: &[Axis {
+                tag: *b"wght",
+                value: 590.,
+            }],
+        }),
+        Some(FontSource {
+            bytes: &bytes,
+            axes: &[Axis {
+                tag: *b"wght",
+                value: 510.,
+            }],
+        }),
+    ])
+    .unwrap()
 }
 impl Gpu {
     pub fn new(window: Option<Arc<Window>>) -> Self {
@@ -32,28 +57,7 @@ impl Gpu {
             (s, config)
         });
         let renderer = Renderer::new(&device, format);
-        let bytes = std::fs::read("/System/Library/Fonts/SFNS.ttf").unwrap();
-        let text = CoreText::new(&[
-            Some(FontSource {
-                bytes: &bytes,
-                axes: &[],
-            }),
-            Some(FontSource {
-                bytes: &bytes,
-                axes: &[Axis {
-                    tag: *b"wght",
-                    value: 590.,
-                }],
-            }),
-            Some(FontSource {
-                bytes: &bytes,
-                axes: &[Axis {
-                    tag: *b"wght",
-                    value: 510.,
-                }],
-            }),
-        ])
-        .unwrap();
+        let text = fonts();
         Self {
             device,
             queue,

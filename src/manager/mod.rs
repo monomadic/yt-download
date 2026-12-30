@@ -2,10 +2,12 @@
 //! so controls remain usable from another process during a transfer.
 mod archive;
 mod engine;
+mod log;
 use State::*;
 use anyhow::{Context, Result, bail, ensure};
 pub use engine::Backend;
 use engine::Engine;
+pub use log::LogLine;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -48,6 +50,15 @@ struct Job {
     published: bool,
     progress: Option<String>,
     error: Option<String>,
+    /// Length in seconds.
+    #[serde(default)]
+    duration: Option<f64>,
+    /// The source's upload date, YYYYMMDD.
+    #[serde(default)]
+    uploaded: Option<String>,
+    /// When the movie was published, in seconds since 1970.
+    #[serde(default)]
+    finished: Option<u64>,
 }
 #[derive(Serialize, Deserialize)]
 struct Queue {
@@ -171,6 +182,9 @@ impl Store {
                 published: false,
                 progress: None,
                 error: None,
+                duration: None,
+                uploaded: None,
+                finished: None,
             });
             Ok(Some(id))
         })
@@ -244,20 +258,28 @@ fn run(store: Arc<Store>, limit: usize) -> Result<()> {
                         lease: &lock,
                     };
                     let result = job.backend.execute(&worker);
+                    let gone = db.transaction(false, |jobs| Ok(!jobs.iter().any(|j| j.id == id)));
+                    if gone? {
+                        return Ok(false);
+                    }
                     db.job(id, true, |j| {
                         if !matches!(j.state, Running | Recording) {
                             return Ok(false);
                         }
                         match result {
                             Ok(state) => {
+                                if state == Archived {
+                                    log::note(&db.directory, id, "Already in your archive");
+                                }
                                 j.state = state;
                                 j.progress = None;
                                 Ok(false)
                             }
                             Err(e) => {
                                 j.state = Failed;
-                                j.error = Some(e.to_string());
-
+                                let e = e.to_string();
+                                log::note(&db.directory, id, &format!("Stopped. {e}"));
+                                j.error = Some(e);
                                 Ok(true)
                             }
                         }
@@ -313,6 +335,26 @@ pub enum Action {
     Retry,
     Again,
     RetryWithJar,
+    /// Retry with the sign-in from this browser's default profile.
+    RetryWithBrowser(Browser),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Browser {
+    Safari,
+    Chrome,
+    Brave,
+    Firefox,
+}
+impl Browser {
+    pub const ALL: [Self; 4] = [Self::Safari, Self::Chrome, Self::Brave, Self::Firefox];
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Safari => "Safari",
+            Self::Chrome => "Chrome",
+            Self::Brave => "Brave",
+            Self::Firefox => "Firefox",
+        }
+    }
 }
 
 /// Progress of the current stream, which may change between video and audio.
@@ -348,6 +390,12 @@ pub struct Snapshot {
     pub progress: Option<Progress>,
     pub error: Option<String>,
     pub published: bool,
+    /// Length in seconds.
+    pub duration: Option<f64>,
+    /// The source's upload date, YYYYMMDD.
+    pub uploaded: Option<String>,
+    /// When the movie was published, in seconds since 1970.
+    pub finished: Option<u64>,
 }
 pub struct Inspection {
     pub metadata: serde_json::Value,
@@ -357,17 +405,22 @@ pub struct Inspection {
 /// cookie jar if any. Blocks on network I/O.
 pub fn inspect(url: &str) -> Result<Inspection> {
     validate_url(url)?;
-    engine::inspect(url, None)
+    engine::inspect(url, None, &mut |_| {})
 }
 
 /// Inspect one link and ask yt-dlp for artwork in an empty temporary directory.
 pub fn inspect_with_artwork(url: &str, dir: &Path) -> Result<Inspection> {
+    inspect_with_log(url, dir, &mut |_| {})
+}
+
+/// `inspect_with_artwork`, reporting each cleaned log line as it arrives.
+pub fn inspect_with_log(url: &str, dir: &Path, log: &mut dyn FnMut(LogLine)) -> Result<Inspection> {
     validate_url(url)?;
     ensure!(
         dir.read_dir()?.next().is_none(),
         "expected an empty artwork directory"
     );
-    engine::inspect(url, Some(dir))
+    engine::inspect(url, Some(dir), log)
 }
 
 /// Cloneable, thread-safe handle. Clones share change notifications.
@@ -400,6 +453,11 @@ impl Manager {
     pub fn artwork_dir(&self) -> PathBuf {
         self.0.directory.join("artwork")
     }
+    /// This job's log, oldest line first. Links, cookies and account details
+    /// are removed before a line is stored.
+    pub fn log(&self, id: u64) -> Result<Vec<LogLine>> {
+        log::read(&self.0.directory, id)
+    }
     pub fn enqueue(&self, request: Download) -> Result<u64> {
         self.0.add(request, false)?.context("missing job")
     }
@@ -425,6 +483,9 @@ impl Manager {
                     progress: j.progress.as_deref().and_then(Progress::parse),
                     error: j.error.clone(),
                     published: j.published,
+                    duration: j.duration,
+                    uploaded: j.uploaded.clone(),
+                    finished: j.finished,
                 })
                 .collect())
         })
@@ -448,8 +509,44 @@ impl Manager {
         let manager = self.clone();
         thread::spawn(move || manager.run(limit))
     }
+    /// Forget a job that is no longer running, with its log, artwork and any
+    /// partial data. A saved movie stays where it is.
+    pub fn remove(&self, id: u64) -> Result<()> {
+        let job = self.0.transaction(true, |jobs| {
+            let at = jobs
+                .iter()
+                .position(|j| j.id == id)
+                .context("unknown job")?;
+            ensure!(
+                matches!(jobs[at].state, Failed | Cancelled | Archived | Done),
+                "cancel this download first"
+            );
+            Ok(jobs.remove(at))
+        })?;
+        // Only ever the private staging directory that `add` created.
+        if job
+            .work
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with(".yt-download-"))
+        {
+            let _ = fs::remove_dir_all(&job.work);
+        }
+        // The next job may be given this number.
+        log::forget(&self.0.directory, id);
+        for name in [format!("{id}"), format!("{id}.jpg")] {
+            let _ = fs::remove_file(self.artwork_dir().join(name));
+        }
+        Ok(())
+    }
     pub fn control(&self, id: u64, action: Action) -> Result<()> {
         self.0.job(id, true, |j| {
+            let note = match action {
+                Action::Pause => "Paused",
+                Action::Resume => "Resumed",
+                Action::Cancel => "Cancelled",
+                Action::Again => "Downloading again",
+                _ => "Trying again",
+            };
             j.state = match (action, j.state) {
                 (Action::Pause, Queued | Running) => Paused,
                 (Action::Cancel, Queued | Paused | Running | Failed) => Cancelled,
@@ -459,12 +556,20 @@ impl Manager {
                     j.error = None;
                     Queued
                 }
+                (Action::RetryWithBrowser(b), Failed)
+                    if j.backend == Backend::YtDlp && !j.published =>
+                {
+                    j.browser = Some(b.name().to_lowercase());
+                    j.error = None;
+                    Queued
+                }
                 (Action::Again, Archived) => {
                     j.again = true;
                     Queued
                 }
                 _ => bail!("invalid action for job state"),
             };
+            log::note(&self.0.directory, id, note);
             Ok(())
         })
     }

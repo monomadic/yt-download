@@ -6,6 +6,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import time
 
 binary = Path(os.environ.get("YT_DOWNLOAD_UI", "target/debug/yt-download-ui")).resolve()
 with tempfile.TemporaryDirectory() as temp:
@@ -42,4 +43,10 @@ with tempfile.TemporaryDirectory() as temp:
     jobs = json.loads((home / "queue.json").read_text())["jobs"]
     assert [j["browser"] for j in jobs] == ["chrome:Profile 2", "off", None]
     assert all(Path(j["dest"]).parent == home.resolve() / "Downloads" for j in jobs)
+    # Each send left a detached runner behind. Let them see the lock and go
+    # before their home does.
+    for _ in range(100):
+        if subprocess.run(["pgrep", "-f", manifest["path"]], stdout=subprocess.DEVNULL).returncode:
+            break
+        time.sleep(0.1)
     print("PASS isolated browser setup, native messaging, duplicates, profiles and destination scope")

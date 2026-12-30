@@ -77,8 +77,18 @@ pub(super) trait Engine {
         w.db.job(j.id, true, |job| {
             job.state = Done;
             job.progress = None;
+            job.finished = Some(log::now());
             Ok(())
         })?;
+        let folder = j.dest.parent().unwrap_or(Path::new("/"));
+        let folder = match env::var_os("HOME").map(PathBuf::from) {
+            Some(home) if folder.starts_with(&home) => {
+                Path::new("~").join(folder.strip_prefix(&home)?)
+            }
+            _ => folder.to_owned(),
+        };
+        let text = format!("Saved in {}", folder.display());
+        log::note(&w.db.directory, j.id, &text);
         // Only remove our own private staging directory after durable completion.
         if same_file(&j.work.join("movie.mkv"), &j.dest) {
             let _ = fs::remove_file(j.work.join("movie.mkv"));
@@ -107,8 +117,7 @@ fn ytdlp() -> Command {
     ]);
     c
 }
-const META: &str =
-    "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration,resolution,vcodec,acodec})j";
+const META: &str = "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration,upload_date,resolution,vcodec,acodec})j";
 /// Source details written as movie tags, besides yt-dlp's standard set. Each field
 /// falls back to empty, which matches nothing, so a missing one leaves no tag.
 const TAGS: [&str; 11] = [
@@ -124,7 +133,11 @@ const TAGS: [&str; 11] = [
     "%(channel,uploader|)s:(?P<meta_album>.+)",
     "%(upload_date>%Y-%m-%d|)s:(?P<meta_date>.+)",
 ];
-pub(super) fn inspect(url: &str, artwork: Option<&Path>) -> Result<Inspection> {
+pub(super) fn inspect(
+    url: &str,
+    artwork: Option<&Path>,
+    log: &mut dyn FnMut(LogLine),
+) -> Result<Inspection> {
     let mut cmd = ytdlp();
     let jar = archive::cookie_jar()?;
     if let Some(file) = &jar {
@@ -141,22 +154,70 @@ pub(super) fn inspect(url: &str, artwork: Option<&Path>) -> Result<Inspection> {
     } else {
         cmd.arg("--simulate");
     }
-    let out = cmd
+    let mut child = cmd
         .args([
+            "--no-quiet",
             "--print",
             META,
             "--print",
-            "%(formats.:.{format_id,ext,width,height,acodec,vcodec,fps,filesize,has_drm})j",
+            "%(formats.:.{format_id,ext,width,height,acodec,vcodec,fps,filesize,filesize_approx,has_drm})j",
             "--",
             url,
         ])
-        .output()?;
-    ensure!(out.status.success(), "yt-dlp inspection failed");
-    let text = String::from_utf8(out.stdout)?;
-    let mut lines = text.lines();
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let errors = drain(child.stderr.take().unwrap(), |_| {});
+    let mut found = vec![];
+    for line in BufReader::new(child.stdout.take().unwrap()).lines() {
+        let line = line?;
+        if is_data(&line) {
+            found.push(line);
+        } else if let Some(text) = log::clean(&line) {
+            log(LogLine::now(text));
+        }
+    }
+    let status = child.wait()?;
+    let errors = errors.join().unwrap_or_default();
+    ensure!(
+        status.success(),
+        "{}",
+        reason(&errors).unwrap_or("yt-dlp could not read this link.")
+    );
+    let mut lines = found.iter();
     Ok(Inspection {
         metadata: serde_json::from_str(lines.next().context("missing metadata")?)?,
         formats: serde_json::from_str(lines.next().context("missing formats")?)?,
+    })
+}
+/// The JSON we ask yt-dlp to print, as opposed to its "[site] message" lines.
+fn is_data(line: &str) -> bool {
+    line.starts_with("{")
+        || line == "null"
+        || (line.starts_with("[") && line.len() > 1 && {
+            let next = line.as_bytes()[1];
+            next == b'{' || next == b']'
+        })
+}
+/// Read a stream to its end, passing on each line. Returns its first 64 KB.
+fn drain(
+    stream: impl std::io::Read + Send + 'static,
+    mut each: impl FnMut(&str) + Send + 'static,
+) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut input = BufReader::new(stream);
+        let mut kept = String::new();
+        let mut line = vec![];
+        while input.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            let text = String::from_utf8_lossy(&line);
+            each(&text);
+            if kept.len() < 65536 {
+                kept.push_str(&text);
+            }
+            line.clear();
+        }
+        kept
     })
 }
 fn identity(v: &Value) -> Result<String> {
@@ -238,7 +299,7 @@ impl Engine for Backend {
                 };
                 let archive = archive::configured()?;
                 let mut probe = base();
-                probe.args(["--simulate", "--print", META, "--", &j.url]);
+                probe.args(["--no-quiet", "--simulate", "--print", META, "--", &j.url]);
                 let data: Value =
                     serde_json::from_str(w.command(probe, "yt-dlp extraction failed")?.trim())
                         .context("invalid extraction result")?;
@@ -258,6 +319,8 @@ impl Engine for Backend {
                         .collect::<Vec<_>>()
                         .join(" · ");
                     job.resolved_format = (!details.is_empty()).then_some(details);
+                    job.duration = data["duration"].as_f64();
+                    job.uploaded = data["upload_date"].as_str().map(String::from);
                     job.title = data["title"].as_str().map(String::from);
                     job.identity = Some(id.clone());
                     job.archive = archive.clone();
@@ -280,7 +343,7 @@ impl Engine for Backend {
                     cmd.args(["--parse-metadata", tag]);
                 }
                 cmd.current_dir(&j.work).args([
-                    "--continue", "--no-overwrites", "--no-simulate",
+                    "--no-quiet", "--continue", "--no-overwrites", "--no-simulate",
                     // Fail rather than publish a movie with a missing segment.
                     "--concurrent-fragments", "4", "--fragment-retries", "20",
                     "--abort-on-unavailable-fragments",
@@ -321,14 +384,14 @@ impl Worker<'_> {
             });
         }
         let mut child = cmd.spawn().context(error)?;
-        let stderr = child.stderr.take().unwrap();
-        let diagnostics = thread::spawn(move || {
-            use std::io::Read;
-            let mut input = BufReader::new(stderr);
-            let mut data = Vec::new();
-            let _ = input.by_ref().take(65536).read_to_end(&mut data);
-            let _ = std::io::copy(&mut input, &mut std::io::sink());
-            reason(&String::from_utf8_lossy(&data))
+        let (dir, chatty) = (self.db.directory.clone(), cmd.get_program() == "yt-dlp");
+        let diagnostics = drain(child.stderr.take().unwrap(), {
+            let dir = dir.clone();
+            move |line| {
+                if chatty {
+                    log::record(&dir, id, line)
+                }
+            }
         });
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -338,6 +401,8 @@ impl Worker<'_> {
                 let line = line?;
                 if let Some(progress) = line.strip_prefix("PROGRESS ") {
                     let _ = tx.send(progress.to_owned());
+                } else if chatty && !is_data(&line) {
+                    log::record(&dir, id, &line);
                 } else {
                     ensure!(
                         output.len() + line.len() < 1024 * 1024,
@@ -375,9 +440,9 @@ impl Worker<'_> {
         let output = reader
             .join()
             .map_err(|_| anyhow::anyhow!("output reader failed"))?;
-        let hint = diagnostics.join().ok().flatten();
+        let errors = diagnostics.join().unwrap_or_default();
         if result.is_err()
-            && let Some(msg) = hint
+            && let Some(msg) = reason(&errors)
         {
             anyhow::bail!("{msg}")
         }
@@ -386,7 +451,8 @@ impl Worker<'_> {
     }
 }
 
-// Never persist raw stderr. It can contain signed URLs or local account details.
+// Never persist raw output. It can contain signed URLs or local account details.
+// `log::clean` decides what a job's log may keep.
 fn reason(text: &str) -> Option<&'static str> {
     let s = text.to_ascii_lowercase();
     if s.contains("guest page") || s.contains("login required") || s.contains("sign in to") {
@@ -397,6 +463,10 @@ fn reason(text: &str) -> Option<&'static str> {
         Some("Server refused access (HTTP 403). Check sign-in and network access.")
     } else if s.contains("unsupported url") {
         Some("yt-dlp does not support this URL.")
+    } else if s.contains("operation not permitted") && s.contains("cookie") {
+        Some(
+            "macOS blocked access to Safari's sign-ins. Allow this app under Full Disk Access, or choose another browser.",
+        )
     } else if s.contains("cookie") && s.contains("error") {
         Some("Could not load cookies. Check the selected profile or cookie file.")
     } else {

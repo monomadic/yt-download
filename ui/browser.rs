@@ -133,7 +133,7 @@ fn submit(request: Request, home: &Path) -> Result<Value> {
         .spawn()
         .is_ok();
     Ok(
-        json!({"status":"queued","id":id,"message":if launched{format!("Queued #{id} in Downloads.")}else{"Queued. Click Run queue in the app.".into()}}),
+        json!({"status":"queued","id":id,"message":if launched{format!("Queued #{id} in Downloads.")}else{"Queued. Open the app to start it.".into()}}),
     )
 }
 pub fn home() -> Result<PathBuf> {

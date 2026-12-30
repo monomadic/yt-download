@@ -20,5 +20,6 @@ with tempfile.TemporaryDirectory() as folder:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         subprocess.run(["cargo", "test", "--offline", "--locked", "--features", "ui",
                         "--bin", "yt-download-ui", "--", "--ignored", "local_preview"],
-                       env=dict(os.environ, PREVIEW_TEST_URL=f"http://127.0.0.1:{server.server_port}"),
+                       env=dict(os.environ, PREVIEW_TEST_URL=f"http://127.0.0.1:{server.server_port}",
+                                PREVIEW_TEST_MOVIE=str(root / "video.mp4")),
                        check=True, timeout=120)

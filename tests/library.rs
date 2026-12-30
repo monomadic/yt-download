@@ -21,6 +21,30 @@ fn independent_queue_and_coalesced_notifications() -> anyhow::Result<()> {
     assert!(manager.control(id, Action::Retry).is_err());
     manager.control(id, Action::Cancel)?;
     assert_eq!(reopened.snapshot()?[0].state, State::Cancelled);
+    let log: Vec<_> = manager.log(id)?.into_iter().map(|l| l.text).collect();
+    assert_eq!(log, ["Paused", "Resumed", "Cancelled"]);
+    Ok(())
+}
+
+#[test]
+fn removing_a_job_keeps_the_movie() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let manager = Manager::open(root.path())?;
+    let movie = root.path().join("test.mkv");
+    let id = manager.enqueue(Download::new("https://example.org/watch", &movie))?;
+    let staged = || {
+        std::fs::read_dir(root.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".yt-download-"))
+            .count()
+    };
+    assert!(manager.remove(id).is_err() && staged() == 1);
+    manager.control(id, Action::Cancel)?;
+    std::fs::write(&movie, "movie")?;
+    manager.remove(id)?;
+    assert!(manager.snapshot()?.is_empty() && manager.log(id)?.is_empty());
+    assert!(staged() == 0 && movie.is_file());
     Ok(())
 }
 
