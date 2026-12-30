@@ -9,6 +9,7 @@ const LINE: u32 = 0x30363f;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
     Paste,
+    Setup,
     Inspect(u64),
     Close,
     Choose(usize),
@@ -116,6 +117,12 @@ impl View {
             r(w - 160., 16., 136., 32.),
             "+   Paste URL",
             Hit::Paste,
+        );
+        self.button(
+            &mut c,
+            r(w - 303., 16., 132., 32.),
+            "Set up browser",
+            Hit::Setup,
         );
         for (i, title) in ["All", "Active", "On hold", "Finished"].iter().enumerate() {
             let count = self.jobs.iter().filter(|j| i == 0 || group(j) == i).count();

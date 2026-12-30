@@ -134,3 +134,34 @@ includes paused, cancelled, failed and previously archived items.
 For synthetic offscreen empty, populated, filtered, format and inspector views, use
 `cargo run --features ui --bin yt-download-ui -- --capture=/tmp/yt-download-views`.
 This mode skips the event loop, clipboard and real queue.
+
+## Chrome and Brave on macOS
+
+1. Click **Set up browser** in the Figleaf client. It installs a private copy
+   of the helper and extension under `~/Library/Application Support/yt-download`,
+   registers the native host for Chrome and Brave, and opens the extension
+   folder. The CLI equivalent is `target/debug/yt-download-ui --setup-browser`.
+2. Open `chrome://extensions` or `brave://extensions`, enable Developer mode,
+   choose **Load unpacked** and select the opened folder named `extension`.
+   Keep this directory in place. After updating the app, repeat setup and
+   reload the extension in the browser.
+3. Open a video page, click the extension and choose **Send to yt-download**.
+   The context menu also sends pages or links. Its badge shows OK, DUP for
+   an active duplicate, or ! on failure.
+
+Browser sends use the default queue, best available format and a numbered
+MKV in ~/Downloads. Sending starts a background queue run, including other
+queued jobs. Open the app to check progress or retry. A queued response
+confirms submission only. The helper searches ~/.local/bin, Homebrew and
+standard system paths for yt-dlp, ffmpeg and ffprobe.
+
+Cookies default to Off. For sign-in, select Chrome or Brave and enter the
+last component of Profile Path from chrome://version or brave://version
+(Default or Profile N). This setting persists for subsequent sends, including
+the context menu, until switched off. yt-dlp reads the selected profile
+locally and macOS may ask for Keychain access. The extension has no cookie
+permission. The queue stores the page URL, so send stable page links and
+avoid signed media URLs or credentials in query strings.
+
+Run `python3 -B tests/browser.py` after building the UI to check registration,
+framing and queue submission in a temporary home with downloads locked.

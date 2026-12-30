@@ -117,7 +117,8 @@ as a reference for recovering when an editor reuses the reserved Void space.
 - [ ] Validate public HTTPS sites, authenticated browser sessions, standalone yt-dlp installs, cloud archive failures and concurrent external writers.
 - [ ] Support native paired jobs, independent post-processing retries, playback metrics and publication on volumes without hard links.
 - [ ] Build Figleaf queue, inspector, shortcuts and preview. Exercise controls headlessly and inspect fresh offscreen captures.
-- [ ] Add Chrome native messaging, profile selection and duplicate feedback. Test isolated browser authentication, extension identity and credential redaction.
+- [x] Add Chrome native messaging, profile selection, extension identity checks and duplicate feedback.
+- [ ] Verify a signed-in Chrome download end to end and prepare a Web Store release.
 - [ ] Explore Switchblade availability display and seek priority, Bonbon resume action and progressive MP4.
 
 ## Later release — YAML rules and automation

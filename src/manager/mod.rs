@@ -101,7 +101,7 @@ impl Store {
                 .context("unknown job")?)
         })
     }
-    fn add(&self, request: Download) -> Result<u64> {
+    fn add(&self, request: Download, unique: bool) -> Result<Option<u64>> {
         let Download {
             url,
             destination: out,
@@ -116,7 +116,7 @@ impl Store {
             "choose an .mkv destination"
         );
         let parent = path.parent().context("missing parent")?.canonicalize()?;
-        let dest = parent.join(path.file_name().context("missing filename")?);
+        let mut dest = parent.join(path.file_name().context("missing filename")?);
         if backend == Backend::Native {
             crate::native::fixture_url(&url)?;
         }
@@ -125,6 +125,23 @@ impl Store {
             "native fixtures do not support yt-dlp options"
         );
         self.transaction(true, |jobs| {
+            let id = jobs
+                .last()
+                .map_or(0, |j| j.id)
+                .checked_add(1)
+                .context("job limit")?;
+            if unique {
+                if jobs.iter().any(|j| {
+                    j.url == url && matches!(j.state, Running | Queued | Recording | Paused)
+                }) {
+                    return Ok(None);
+                }
+                let stem = dest
+                    .file_stem()
+                    .context("missing filename")?
+                    .to_string_lossy();
+                dest = parent.join(format!("{stem} - {id}.mkv"));
+            }
             ensure!(
                 !dest.try_exists()?
                     && !jobs
@@ -132,11 +149,6 @@ impl Store {
                         .any(|j| j.dest == dest && !matches!(j.state, Done | Cancelled | Archived)),
                 "destination occupied"
             );
-            let id = jobs
-                .last()
-                .map_or(0, |j| j.id)
-                .checked_add(1)
-                .context("job limit")?;
             let work = tempfile::Builder::new()
                 .prefix(".yt-download-")
                 .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
@@ -160,7 +172,7 @@ impl Store {
                 progress: None,
                 error: None,
             });
-            Ok(id)
+            Ok(Some(id))
         })
     }
 }
@@ -385,7 +397,11 @@ impl Manager {
         self.0.directory.join("artwork")
     }
     pub fn enqueue(&self, request: Download) -> Result<u64> {
-        self.0.add(request)
+        self.0.add(request, false)?.context("missing job")
+    }
+    /// Atomically skip active URLs and suffix the destination with the job ID.
+    pub fn enqueue_unique(&self, request: Download) -> Result<Option<u64>> {
+        self.0.add(request, true)
     }
     pub fn snapshot(&self) -> Result<Vec<Snapshot>> {
         self.0.transaction(false, |jobs| {

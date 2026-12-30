@@ -1,3 +1,4 @@
+mod browser;
 mod preview;
 use preview::Draft;
 mod gpu;
@@ -61,6 +62,12 @@ fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update
                 message.clear();
                 let result = (|| -> Result<bool> {
                     match hit {
+                        Hit::Setup => {
+                            let path = browser::install(&browser::home()?)?;
+                            Command::new("open").arg(path).spawn()?;
+                            message="Extensions → Developer mode → Load unpacked → select the extension folder.".into();
+                            Ok(false)
+                        }
                         Hit::Paste => {
                             if loading.is_none() && draft.is_none() {
                                 message = "Reading formats…".into();
@@ -313,6 +320,17 @@ impl ApplicationHandler for App {
     }
 }
 fn main() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    match args.next().as_deref() {
+        Some("--native-host") => return browser::serve(args.next()),
+        Some("--drain") => return Manager::open_default()?.run(2),
+        Some("--setup-browser") => {
+            println!("{}", browser::install(&browser::home()?)?.display());
+            return Ok(());
+        }
+        _ => {}
+    }
+
     if let Some(dir) = std::env::args()
         .nth(1)
         .filter(|s| s.starts_with("--capture="))

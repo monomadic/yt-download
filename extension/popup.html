@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>yt-download</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#191c22;color:#f3f6fa;width:332px;padding:19px;font:13px/1.45 system-ui}
+h1{font-size:17px;margin:0 0 17px}b{color:#65e2bc;margin-right:7px}
+#title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+p{color:#adb8c4;margin:4px 0 15px;overflow-wrap:anywhere}
+select,input,button{padding:9px 11px;border-radius:7px;font:inherit;border:1px solid #424951;background:#262b33;color:inherit;min-width:0}
+div{display:flex;gap:8px;margin:6px 0}input{width:128px}select{flex:1}button{width:100%;background:#65e2bc;color:#101a18;font-weight:650;border:0;cursor:pointer}button:disabled{opacity:.6}#status:not(:empty){margin-top:12px}
+</style>
+<h1><b>↓</b>yt-download</h1>
+<section id="title"></section><p id="site"></p>
+<label for="browser">Browser cookies</label>
+<div><select id="browser"><option value="">Off</option><option value="chrome">Chrome</option><option value="brave">Brave</option></select><input hidden id="profile" aria-label="Profile folder" value="Default" maxlength="20"></div>
+<p id="note">Use cookies only for sites that require sign-in.</p>
+<button id="send" disabled>Send to yt-download</button>
+<section role="status" id="status"></section>
+<script src="popup.js"></script></html>
