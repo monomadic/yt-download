@@ -91,6 +91,9 @@ source URL, plus actors, keywords, channel, and the extractor, ID and slug.
 Tags the site does not provide are left out. The set is built in, since
 downloads ignore yt-dlp's own metadata settings. Native jobs are not tagged.
 
+Every yt-dlp download is saved as MKV, whatever the site serves. English
+subtitles are embedded when the site has them, but not automatic captions.
+
 ## Archive
 
 The runner queries yt-dlp's Python configuration for the archive setting

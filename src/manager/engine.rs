@@ -285,6 +285,7 @@ impl Engine for Backend {
                     "--concurrent-fragments", "4", "--fragment-retries", "20",
                     "--abort-on-unavailable-fragments",
                     "--merge-output-format", "mkv", "--remux-video", "mkv",
+                    "--embed-subs", "--sub-langs", "en.*,-live_chat",
                     "--output", "movie.%(ext)s", "--newline", "--progress",
                     "--progress-delta", "0.5", "--progress-template",
                     "download:PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.speed)s %(progress.eta)s",
