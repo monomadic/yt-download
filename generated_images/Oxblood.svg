@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
+  <title>yt-download — Ivory Y on oxblood enamel</title>
+  <defs>
+    <path id="tile" d="M384 100H640C844 100 924 180 924 384V640C924 844 844 924 640 924H384C180 924 100 844 100 640V384C100 180 180 100 384 100Z"/>
+    <g id="mark">
+      <path d="M282 232H398L512 382L626 232H742L560 466V568H660L512 718L364 568H464V466Z"/>
+      <rect x="320" y="764" width="384" height="56" rx="4"/>
+    </g>
+    <linearGradient id="rim" x2=".28" y2="1">
+      <stop stop-color="#ffbfae"/>
+      <stop offset=".18" stop-color="#ae3937"/>
+      <stop offset=".7" stop-color="#681118"/>
+      <stop offset="1" stop-color="#33040b"/>
+    </linearGradient>
+    <radialGradient id="enamel" cx=".31" cy="0" r="1.08">
+      <stop stop-color="#b52024"/>
+      <stop offset=".42" stop-color="#8b0914"/>
+      <stop offset="1" stop-color="#48040d"/>
+    </radialGradient>
+    <radialGradient id="light" cx=".07" cy="0" r=".5">
+      <stop stop-color="#fff0df" stop-opacity=".44"/>
+      <stop offset=".46" stop-color="#ffd9bc" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#ffd9bc" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ivory" x2=".15" y2="1">
+      <stop stop-color="#fffdf1"/>
+      <stop offset="1" stop-color="#f6e4c5"/>
+    </linearGradient>
+    <filter id="soft" x="-30%" y="-30%" width="160%" height="160%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+  </defs>
+  <use xlink:href="#tile" y="16" fill="#21010a" opacity=".28" filter="url(#soft)"/>
+  <use xlink:href="#tile" fill="url(#enamel)" stroke="url(#rim)" stroke-width="10"/>
+  <use xlink:href="#tile" fill="url(#light)" stroke="url(#light)" stroke-width="4"/>
+  <g transform="translate(0 -14)" stroke-linejoin="round">
+    <use xlink:href="#mark" y="14" fill="#210007" opacity=".8" filter="url(#soft)"/>
+    <use xlink:href="#mark" y="5" fill="#b58e66" stroke="#b58e66" stroke-width="6"/>
+    <use xlink:href="#mark" fill="url(#ivory)" stroke="url(#ivory)" stroke-width="6"/>
+  </g>
+</svg>
