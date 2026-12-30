@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 
-binary = Path("target/debug/yt-download-ui").resolve()
+binary = Path(os.environ.get("YT_DOWNLOAD_UI", "target/debug/yt-download-ui")).resolve()
 with tempfile.TemporaryDirectory() as temp:
     home = Path(temp)
     env = dict(os.environ, HOME=temp, YT_DOWNLOAD_HOME=temp)
@@ -15,6 +15,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert (ext / "manifest.json").read_bytes() == Path("extension/manifest.json").read_bytes()
     host, = (home / "Library/Application Support/Google/Chrome/NativeMessagingHosts").glob("*.json")
     manifest = json.loads(host.read_text())
+    subprocess.run(["codesign", "--verify", "--strict", ext.parent / "helper"], check=True)
     origin, = manifest["allowed_origins"]
     # Prevent any downloads or browser access. Exercise queue submission only.
     lease = (home / "runner.lock").open("w")

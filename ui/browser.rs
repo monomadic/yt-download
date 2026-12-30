@@ -36,6 +36,17 @@ pub fn install(home: &Path) -> Result<PathBuf> {
     std::io::copy(&mut fs::File::open(std::env::current_exe()?)?, &mut exe)?;
     exe.as_file()
         .set_permissions(fs::Permissions::from_mode(0o700))?;
+    // The bundle signature binds its executable to Info.plist. The standalone
+    // native host needs its own signature before we publish the copy.
+    let exe = exe.into_temp_path();
+    ensure!(
+        Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-", "--identifier", HOST])
+            .arg(&exe)
+            .status()?
+            .success(),
+        "Could not sign the browser helper"
+    );
     exe.persist(root.join("helper"))?;
     let wrapper = root.join("bridge");
     write(

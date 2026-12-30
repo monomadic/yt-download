@@ -165,3 +165,11 @@ avoid signed media URLs or credentials in query strings.
 
 Run `python3 -B tests/browser.py` after building the UI to check registration,
 framing and queue submission in a temporary home with downloads locked.
+
+## Install the macOS application
+
+Run `cargo bundle --install` from this checkout with Xcode command line
+tools and librsvg (`rsvg-convert`) installed. This builds a locally signed
+release in `/Applications/yt-download.app`. Run `cargo bundle` without
+flags to build only. Use Set up browser again after each upgrade to update
+the standalone native helper.
