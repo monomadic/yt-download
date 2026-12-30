@@ -25,6 +25,8 @@ pub enum Task {
     Folder(PathBuf),
     Control(u64, Action),
     Remove(u64),
+    /// Remove these, except any that have started again.
+    Clear(Vec<u64>),
     Open(u64),
     Reveal(u64),
     Copy(String),
@@ -143,6 +145,15 @@ end run"#;
     );
     Ok(None)
 }
+fn clear(manager: &Manager, ids: &[u64]) -> Result<()> {
+    let over = |s| matches!(s, State::Done | State::Cancelled | State::Archived);
+    for job in manager.snapshot()? {
+        if ids.contains(&job.id) && over(job.state) {
+            manager.remove(job.id)?;
+        }
+    }
+    Ok(())
+}
 /// The saved movie of a finished download.
 fn movie(manager: &Manager, id: u64) -> Result<PathBuf> {
     let job = manager.snapshot()?.into_iter().find(|j| j.id == id);
@@ -221,6 +232,7 @@ impl Controller {
                 self.started = None;
             }
             Task::Remove(id) => manager.remove(id)?,
+            Task::Clear(ids) => clear(&manager, &ids)?,
             Task::Open(id) => open(&[movie(&manager, id)?.as_os_str()])?,
             Task::Reveal(id) => open(&["-R".as_ref(), movie(&manager, id)?.as_os_str()])?,
             Task::Copy(text) => copy(&text)?,
@@ -340,6 +352,27 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
     }
 }
 
+#[test]
+fn clearing_spares_what_is_still_going() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = Manager::open(dir.path()).unwrap();
+    let add = |name: &str| {
+        let to = dir.path().join(name);
+        manager
+            .enqueue(Download::new("https://example.org/watch", to))
+            .unwrap()
+    };
+    let (gone, again, unlisted) = (add("1.mkv"), add("2.mkv"), add("3.mkv"));
+    for id in [gone, unlisted] {
+        manager.control(id, Action::Cancel).unwrap();
+    }
+    // `again` was listed when Clear was clicked, but is waiting by now.
+    clear(&manager, &[gone, again]).unwrap();
+    let left: Vec<_> = manager.snapshot().unwrap().iter().map(|j| j.id).collect();
+    assert_eq!(left, [again, unlisted]);
+    // A second click finds nothing and says nothing.
+    clear(&manager, &[gone]).unwrap();
+}
 #[test]
 fn names_are_safe_and_free() {
     let dir = tempfile::tempdir().unwrap();

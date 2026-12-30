@@ -143,6 +143,24 @@ fn l_only_opens_the_preview_and_h_only_closes_it() {
     assert_eq!(view.show_preview(), None);
 }
 #[test]
+fn clear_is_offered_for_everything_that_is_over() {
+    let states = [
+        State::Running,
+        State::Failed,
+        State::Done,
+        State::Cancelled,
+        State::Archived,
+    ];
+    let (mut view, mut text) = view(&states);
+    assert_eq!(view.finished(), [5, 4, 3]);
+    // One list, so one button, above the first row.
+    let clear = places(&mut view, &mut text, QUEUE, Hit::Clear);
+    let row = places(&mut view, &mut text, QUEUE, Hit::Select(5));
+    assert!(!clear.is_empty() && clear.iter().all(|p| p.1 < row[0].1));
+    view.set_jobs(vec![job(1, State::Running), job(2, State::Failed)]);
+    assert!(places(&mut view, &mut text, QUEUE, Hit::Clear).is_empty());
+}
+#[test]
 fn pointing_never_changes_the_selection() {
     let (mut view, mut text) = view(&[State::Running, State::Failed, State::Done]);
     view.preview = true;

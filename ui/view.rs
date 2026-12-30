@@ -62,6 +62,8 @@ pub enum Hit {
     Download,
     Control(u64, Action),
     Remove(u64),
+    /// Remove everything listed as finished.
+    Clear,
     Open(u64),
     Reveal(u64),
     /// Copy the log.
@@ -226,14 +228,15 @@ fn transferred(j: &Snapshot) -> String {
         _ => format!("{done} of {total}"),
     }
 }
-const GROUPS: [&str; 4] = ["In progress", "Needs attention", "Finished", "Stopped"];
+const GROUPS: [&str; 3] = ["In progress", "Needs attention", "Finished"];
+/// The section that Clear empties.
+const FINISHED: usize = 2;
 /// The section a download is listed under.
 fn group(j: &Snapshot) -> usize {
     match j.state {
         Running | Queued | Paused | Recording => 0,
         Failed => 1,
-        Done => 2,
-        Cancelled | Archived => 3,
+        Done | Cancelled | Archived => FINISHED,
     }
 }
 /// Why a download failed: in a few words, what to do about it, and whether
@@ -446,6 +449,11 @@ impl View {
         let at = self.jobs.iter().position(|j| Some(j.id) == self.cursor);
         let at = at.map_or(0, |i| i.saturating_add_signed(by).min(last));
         self.select(self.jobs[at].id);
+    }
+    /// Everything listed as finished, saved or not.
+    pub fn finished(&self) -> Vec<u64> {
+        let listed = self.jobs.iter().filter(|j| group(j) == FINISHED);
+        listed.map(|j| j.id).collect()
     }
     pub fn enter(&self) -> Option<Hit> {
         if let Some(a) = &self.adding {
@@ -835,6 +843,15 @@ impl View {
                     put(&mut list, [r.x + 8., y], &[], |c| {
                         section_header::draw_with_layout(c, size, &inputs, [MEDIUM], text)
                     });
+                    if g == FINISHED {
+                        // In line with the rows' own text, with room around it to click.
+                        let hit = Rect::new(r.x + r.w - 60., y, 52., SECTION);
+                        let hover = self.target(hit, Hit::Clear);
+                        let line = Rect::new(hit.x, y + 8., hit.w - 12., 14.);
+                        let color = if hover { PRIMARY } else { SECONDARY };
+                        let t = label(line, "Clear", color, 11., MEDIUM);
+                        list.text(t.align(Align::End, Align::Start));
+                    }
                 }
                 Ok(i) => {
                     let j = self.jobs[i].clone();
@@ -913,9 +930,11 @@ impl View {
                 Paused => "Paused".into(),
                 Cancelled => "Cancelled".into(),
                 Archived => "Already saved".into(),
-                _ => j
-                    .finished
-                    .map_or(String::new(), |t| clock::day(t, self.now)),
+                // Beside the preview, which has the time, the title needs the room.
+                _ => match j.finished.filter(|_| !self.preview) {
+                    Some(t) => format!("Finished   {}", clock::day(t, self.now)),
+                    None => "Finished".into(),
+                },
             };
             let detail = if j.state == Done {
                 let format = format(j).and_then(|f| f.split(' ').next().map(str::to_owned));

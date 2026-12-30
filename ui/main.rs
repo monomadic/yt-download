@@ -124,6 +124,7 @@ impl App {
                 self.send(Task::Control(id, action));
             }
             Hit::Remove(id) => self.send(Task::Remove(id)),
+            Hit::Clear => self.send(Task::Clear(self.view.finished())),
             Hit::Open(id) => self.send(Task::Open(id)),
             Hit::Reveal(id) => self.send(Task::Reveal(id)),
             Hit::Setup => self.send(Task::Setup),
@@ -475,7 +476,20 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     view.message = "Copy one video link first, then add it.".into();
     shot(&mut view, QUEUE_LEAST, "10-smallest-queue");
     view.message.clear();
+    for (i, id, state) in [(4, 2, State::Cancelled), (5, 1, State::Archived)] {
+        let job = Snapshot {
+            id,
+            state,
+            finished: None,
+            ..view.jobs[i].clone()
+        };
+        view.covers.insert(id, fixture(id as usize, small));
+        view.jobs.push(job);
+    }
+    shot(&mut view, QUEUE, "15-finished-list");
     view.preview = true;
+    shot(&mut view, PREVIEW_LEAST, "16-finished-list-smallest");
+    view.jobs.truncate(6);
     view.picture = Some((6, fixture(1, [1280, 720])));
     view.log = Some((6, log(&start)));
     shot(&mut view, PREVIEW, "2-downloading");

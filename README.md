@@ -159,6 +159,10 @@ folder. Cancelling keeps partial data, so trying again can continue from it.
 Removing deletes the download's partial data, log and artwork, but never the
 saved movie.
 
+Finished, cancelled and already saved downloads share the Finished list, each
+with its status. **Clear** above it removes them all in the same way, which
+includes the partial data of cancelled ones.
+
 When a site wants a sign-in, the preview offers to retry with the sign-in from
 Safari, Chrome, Brave or Firefox, or with Cookie Jar. macOS lets the app read
 Safari's only with Full Disk Access.
