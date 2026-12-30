@@ -59,6 +59,12 @@ struct Job {
     /// When the movie was published, in seconds since 1970.
     #[serde(default)]
     finished: Option<u64>,
+    /// Kept safe while its format and folder are being chosen.
+    #[serde(default)]
+    held: bool,
+    /// Still named after the site. The title replaces that once it is known.
+    #[serde(default)]
+    unnamed: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Queue {
@@ -112,7 +118,8 @@ impl Store {
                 .context("unknown job")?)
         })
     }
-    fn add(&self, request: Download, unique: bool) -> Result<Option<u64>> {
+    /// A held job's destination only gives the folder.
+    fn add(&self, request: Download, unique: bool, held: bool) -> Result<Option<u64>> {
         let Download {
             url,
             destination: out,
@@ -154,6 +161,11 @@ impl Store {
                     .to_string_lossy();
                 dest = parent.join(format!("{stem} - {id}.mkv"));
             }
+            if held {
+                let site = url::Url::parse(&url)?;
+                let site = site.host_str().unwrap_or("").trim_start_matches("www.");
+                dest = free_name(&parent, site, jobs, None);
+            }
             ensure!(
                 !dest.try_exists()?
                     && !jobs
@@ -161,11 +173,7 @@ impl Store {
                         .any(|j| j.dest == dest && !matches!(j.state, Done | Cancelled | Archived)),
                 "destination occupied"
             );
-            let work = tempfile::Builder::new()
-                .prefix(".yt-download-")
-                .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
-                .tempdir_in(&parent)?
-                .keep();
+            let work = work_dir(&parent)?;
             jobs.push(Job {
                 id,
                 backend,
@@ -186,10 +194,51 @@ impl Store {
                 duration: None,
                 uploaded: None,
                 finished: None,
+                held,
+                unnamed: held,
             });
             Ok(Some(id))
         })
     }
+}
+/// A private staging directory beside the destination.
+fn work_dir(parent: &Path) -> Result<PathBuf> {
+    Ok(tempfile::Builder::new()
+        .prefix(".yt-download-")
+        .permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .tempdir_in(parent)?
+        .keep())
+}
+/// A free .mkv path named after the video.
+fn free_name(folder: &Path, title: &str, jobs: &[Job], except: Option<u64>) -> PathBuf {
+    let mut name: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/:\\".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(100)
+        .collect();
+    name = name.trim().trim_start_matches('.').trim().into();
+    if name.is_empty() {
+        name = "Video".into();
+    }
+    let taken = |p: &Path| {
+        p.exists()
+            || jobs
+                .iter()
+                .any(|j| Some(j.id) != except && j.dest.as_path() == p)
+    };
+    (1..)
+        .map(|n| match n {
+            1 => folder.join(format!("{name}.mkv")),
+            n => folder.join(format!("{name} {n}.mkv")),
+        })
+        .find(|p| !taken(p))
+        .unwrap()
 }
 fn validate_url(s: &str) -> Result<()> {
     let url = url::Url::parse(s)?;
@@ -400,6 +449,8 @@ pub struct Snapshot {
     pub uploaded: Option<String>,
     /// When the movie was published, in seconds since 1970.
     pub finished: Option<u64>,
+    /// Its format and folder are still being chosen.
+    pub held: bool,
 }
 pub struct Inspection {
     pub metadata: serde_json::Value,
@@ -463,11 +514,64 @@ impl Manager {
         log::read(&self.0.directory, id)
     }
     pub fn enqueue(&self, request: Download) -> Result<u64> {
-        self.0.add(request, false)?.context("missing job")
+        self.0.add(request, false, false)?.context("missing job")
+    }
+    /// Save a link before anything else is known about it, so that it cannot be
+    /// lost. It waits, paused, for `settle` or `control`.
+    pub fn hold(&self, url: &str, folder: &Path) -> Result<u64> {
+        let mut request = Download::new(url, folder.join("held.mkv"));
+        request.paused = true;
+        self.0.add(request, false, true)?.context("missing job")
+    }
+    /// Give a held link its format, and its title and folder if they are known.
+    /// Without a title, the download names itself when it runs.
+    pub fn settle(
+        &self,
+        id: u64,
+        format: Option<String>,
+        title: Option<&str>,
+        folder: Option<&Path>,
+        start: bool,
+    ) -> Result<()> {
+        let old = self.0.transaction(true, |jobs| {
+            let at = jobs
+                .iter()
+                .position(|j| j.id == id && j.held)
+                .context("This download is no longer waiting for a choice.")?;
+            let mut job = jobs[at].clone();
+            let mut old = None;
+            let mut parent = job.dest.parent().context("missing parent")?.to_owned();
+            if let Some(folder) = folder {
+                let folder = folder
+                    .canonicalize()
+                    .context("That folder is not there any more.")?;
+                if folder != parent {
+                    old = Some(std::mem::replace(&mut job.work, work_dir(&folder)?));
+                    parent = folder;
+                    let name = job.dest.file_stem().unwrap_or_default().to_string_lossy();
+                    job.dest = free_name(&parent, &name, jobs, Some(id));
+                }
+            }
+            if let Some(title) = title {
+                job.dest = free_name(&parent, title, jobs, Some(id));
+                job.title = Some(title.into());
+                job.unnamed = false;
+            }
+            job.format = format;
+            job.held = false;
+            job.state = if start { Queued } else { Paused };
+            jobs[at] = job;
+            Ok(old)
+        })?;
+        if let Some(old) = old {
+            // Nothing was ever put in it.
+            let _ = fs::remove_dir(old);
+        }
+        Ok(())
     }
     /// Atomically skip active URLs and suffix the destination with the job ID.
     pub fn enqueue_unique(&self, request: Download) -> Result<Option<u64>> {
-        self.0.add(request, true)
+        self.0.add(request, true, false)
     }
     pub fn snapshot(&self) -> Result<Vec<Snapshot>> {
         self.0.transaction(false, |jobs| {
@@ -490,6 +594,7 @@ impl Manager {
                     duration: j.duration,
                     uploaded: j.uploaded.clone(),
                     finished: j.finished,
+                    held: j.held,
                 })
                 .collect())
         })
@@ -573,6 +678,7 @@ impl Manager {
                 }
                 _ => bail!("invalid action for job state"),
             };
+            j.held = false;
             log::note(&self.0.directory, id, note);
             Ok(())
         })
@@ -593,6 +699,28 @@ mod tests {
             assert!(validate_url(input).is_err());
         }
         assert!(validate_url("https://example.com/watch?v=abc").is_ok());
+    }
+
+    #[test]
+    fn names_are_safe_and_free() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let store = Store {
+            directory: dir.path().to_owned(),
+            subscribers: Default::default(),
+        };
+        let folder = dir.path().canonicalize()?;
+        let next = |title: &str| {
+            let name = store.transaction(false, |jobs| Ok(free_name(&folder, title, jobs, None)));
+            name.unwrap()
+        };
+        assert_eq!(next("AC/DC: live"), folder.join("AC-DC- live.mkv"));
+        assert_eq!(next(" ../x"), folder.join("-x.mkv"));
+        assert_eq!(next(".."), folder.join("Video.mkv"));
+        fs::write(folder.join("One.mkv"), "")?;
+        let request = Download::new("https://example.org/", folder.join("One 2.mkv"));
+        store.add(request, false, false)?;
+        assert_eq!(next("One"), folder.join("One 3.mkv"));
+        Ok(())
     }
 
     #[test]

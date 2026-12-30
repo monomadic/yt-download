@@ -28,6 +28,7 @@ fn job(id: u64, state: State) -> Snapshot {
         duration: None,
         uploaded: None,
         finished: None,
+        held: false,
     }
 }
 fn view(states: &[State]) -> (View, CoreText) {
@@ -123,7 +124,12 @@ fn keys_follow_the_selection() {
         (view.enter(), view.delete(), view.space()),
         (None, None, None)
     );
-    assert_eq!(view.escape(), Some(Hit::Cancel));
+    assert_eq!(view.escape(), Some(Hit::Defaults));
+    // Once the link is saved it can be cancelled on purpose, which keeps it listed.
+    if let Some(a) = &mut view.adding {
+        a.id = Some(4);
+    }
+    assert_eq!(view.delete(), Some(Hit::Discard));
 }
 #[test]
 fn l_only_opens_the_preview_and_h_only_closes_it() {

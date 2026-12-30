@@ -55,8 +55,10 @@ pub enum Hit {
     Select(u64),
     /// Show or hide the preview.
     Toggle,
-    /// Stop adding a link.
-    Cancel,
+    /// Stop choosing, and download the link with the defaults.
+    Defaults,
+    /// Cancel the link being added. It stays in the list.
+    Discard,
     Choose(usize),
     Folder,
     Download,
@@ -78,6 +80,8 @@ pub enum Hit {
 pub struct Adding {
     /// Whether the preview was already showing.
     pub preview: bool,
+    /// The download the link was saved as.
+    pub id: Option<u64>,
     pub host: String,
     pub log: Vec<LogLine>,
     pub draft: Option<Draft>,
@@ -476,7 +480,7 @@ impl View {
     }
     pub fn escape(&self) -> Option<Hit> {
         if self.adding.is_some() {
-            Some(Hit::Cancel)
+            Some(Hit::Defaults)
         } else if !self.message.is_empty() {
             Some(Hit::Dismiss)
         } else {
@@ -484,8 +488,8 @@ impl View {
         }
     }
     pub fn delete(&self) -> Option<Hit> {
-        if self.adding.is_some() {
-            return None;
+        if let Some(a) = &self.adding {
+            return a.id.map(|_| Hit::Discard);
         }
         discard(self.selected()?).map(|(_, h)| h)
     }
@@ -618,7 +622,10 @@ impl View {
             if a.draft.is_some() {
                 commands.push(("return", "Download", Hit::Download));
             }
-            commands.push(("esc", "Cancel", Hit::Cancel));
+            commands.push(("esc", "Use defaults", Hit::Defaults));
+            if a.id.is_some() {
+                commands.push(("delete", "Cancel", Hit::Discard));
+            }
         } else if let Some(j) = self.selected() {
             if let Some((name, hit)) = primary(j) {
                 commands.push(("return", name, hit));
@@ -656,14 +663,10 @@ impl View {
         for (x, (key, name, hit)) in placed {
             let wide = width(key, name, text);
             let r = Rect::new(x - 6., y - 6., wide + 12., 33.);
-            // One link at a time.
-            let on = hit != Hit::Paste || self.adding.is_none();
-            let swap = if on && self.target(r, hit) {
+            let swap = if self.target(r, hit) {
                 [(CONTROL, CONTROL_HOVER), (SECONDARY, PRIMARY)]
-            } else if on {
-                [(CONTROL, CONTROL); 2]
             } else {
-                [(PRIMARY, TERTIARY), (SECONDARY, TERTIARY)]
+                [(CONTROL, CONTROL); 2]
             };
             let inputs = command::Inputs { key, label: name };
             put(c, [x, y], &swap, |c| {
@@ -927,6 +930,10 @@ impl View {
         } else {
             let status = match j.state {
                 Queued => "Waiting".into(),
+                Paused if j.held => match self.adding.as_ref().map(|a| &a.draft) {
+                    Some(Some(_)) => "Choosing".into(),
+                    _ => "Reading".into(),
+                },
                 Paused => "Paused".into(),
                 Cancelled => "Cancelled".into(),
                 Archived => "Already saved".into(),
@@ -1245,7 +1252,15 @@ impl View {
         let Some(draft) = a.draft.clone() else {
             let mut body = self.artwork(c, r, None, "Reading the link…", &site);
             let end = [body.x + body.w, body.y];
-            self.button(c, end, true, Kind::Neutral, "Cancel", Hit::Cancel, text);
+            self.button(
+                c,
+                end,
+                true,
+                Kind::Neutral,
+                "Use defaults",
+                Hit::Defaults,
+                text,
+            );
             body.y += 42.;
             body.h -= 42.;
             self.adding = Some(a);
@@ -1299,12 +1314,16 @@ impl View {
             let bar = Rect::new(r.x + r.w - 9., y, 3., len);
             c.shape(Shape::rect(bar).radius(1.5).fill(hex(CONTROL)));
         }
-        let folder = folder(&self.folder);
+        // The whole path does not fit beside the buttons in a narrow window.
+        let folder = match self.folder.file_name().filter(|_| body.w < 480.) {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => folder(&self.folder),
+        };
         let inputs = save_row::Inputs {
             save_to: "Save to",
             value: &folder,
             label: "Download",
-            label_2: "Cancel",
+            label_2: "Use defaults",
         };
         let y = top + rows as f32 * CHOICE + 16.;
         let fonts = [REGULAR, MEDIUM];
@@ -1317,7 +1336,7 @@ impl View {
         if self.target(boxes[BUTTON], Hit::Download) {
             swap.push((ACCENT, ACCENT_HOVER));
         }
-        if self.target(boxes[BUTTON_2], Hit::Cancel) {
+        if self.target(boxes[BUTTON_2], Hit::Defaults) {
             swap.push((CONTROL, CONTROL_HOVER));
         }
         put(c, [body.x, y], &swap, |c| {

@@ -64,6 +64,25 @@ fn removing_a_job_keeps_the_movie() -> anyhow::Result<()> {
 
 #[test]
 #[ignore = "requires the loopback media server in tests/manager.py"]
+fn embedded_held_link_names_itself() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let manager = Manager::open(root.path())?;
+    let id = manager.hold(&std::env::var("YT_TEST_URL")?, root.path())?;
+    // A held link is left alone until it is settled.
+    manager.spawn(1).join().unwrap()?;
+    assert!(manager.snapshot()?[0].held);
+    let format = Some("bv*[height<=720]+ba/b[height<=720]/bv*+ba/b".into());
+    manager.settle(id, format, None, None, true)?;
+    manager.spawn(1).join().unwrap()?;
+    let job = manager.snapshot()?.remove(0);
+    assert_eq!(job.state, State::Done, "{:?}", job.error);
+    assert_eq!(job.destination.file_name().unwrap(), "media.mkv");
+    assert!(job.destination.is_file());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the loopback media server in tests/manager.py"]
 fn embedded_native_download() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let manager = Manager::open(root.path())?;

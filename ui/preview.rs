@@ -19,7 +19,6 @@ pub struct Choice {
 }
 #[derive(Clone, Default)]
 pub struct Draft {
-    pub url: String,
     pub title: String,
     pub duration: Option<f64>,
     pub options: Vec<Choice>,
@@ -39,7 +38,7 @@ pub fn codec(id: &str) -> &str {
 }
 impl Draft {
     /// One choice for each resolution, best first, then the best audio alone.
-    pub fn from_info(url: String, info: Inspection) -> Self {
+    pub fn from_info(info: Inspection) -> Self {
         let formats = info
             .formats
             .as_array()
@@ -118,7 +117,6 @@ impl Draft {
             });
         }
         Self {
-            url,
             title: info.metadata["title"].as_str().unwrap_or("Untitled").into(),
             duration: info.metadata["duration"].as_f64(),
             options,
@@ -143,7 +141,7 @@ impl Draft {
             // A site's artwork may be broken when the video is fine.
             Err(e) => yt_download::inspect(&url).map_err(|_| e)?,
         };
-        let mut draft = Self::from_info(url, info);
+        let mut draft = Self::from_info(info);
         for file in std::fs::read_dir(dir.path())?.flatten() {
             draft.picture = decode(&file.path(), None, LARGE, false);
             draft.thumbnail = decode(&file.path(), None, SMALL, true);
@@ -272,19 +270,16 @@ pub fn from_movie(manager: &Manager, id: u64, movie: &Path, duration: Option<f64
 
 #[test]
 fn format_choices() {
-    let draft = Draft::from_info(
-        String::new(),
-        Inspection {
-            metadata: Value::Null,
-            formats: serde_json::json!([
+    let draft = Draft::from_info(Inspection {
+        metadata: Value::Null,
+        formats: serde_json::json!([
  {"format_id":"139","acodec":"aac","vcodec":"none","filesize":3},
  {"format_id":"140","acodec":"aac","vcodec":"none","filesize":6},
  {"format_id":"22","height":720,"acodec":"aac","vcodec":"avc1.64","filesize_approx":300.5},
  {"format_id":"136","height":1080,"acodec":"none","vcodec":"vp9"},
  {"format_id":"137","height":1080,"acodec":"none","vcodec":"avc1.64","filesize":600},
  {"format_id":"bad/selector","height":1440},{"format_id":"125","height":4320,"has_drm":true}]),
-        },
-    );
+    });
     let found: Vec<_> = draft
         .options
         .iter()
@@ -305,7 +300,7 @@ fn format_choices() {
         metadata: Value::Null,
         formats: Value::Null,
     };
-    let draft = Draft::from_info(String::new(), none);
+    let draft = Draft::from_info(none);
     assert_eq!(draft.options[0].selector, None);
 }
 

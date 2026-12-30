@@ -148,15 +148,20 @@ hides the preview and leaves the queue alone.
 | Return | Pause, Resume, Retry, Download again or Open |
 | Space | Show or hide the preview |
 | L, H | Show the preview, or hide it to go back to the queue |
+| Escape | While adding a link, download it with the defaults |
 | Delete | Cancel an unfinished download, remove any other from the list |
-| Command-V | Read the link on the clipboard, then offer its formats |
+| Command-V | Save the link on the clipboard, then offer its formats |
 | Command-R | Show a finished download in Finder |
 | Command-B | Set up the browser extension |
 | Command-, | Open Settings |
 
 A link's formats are listed by resolution, best first, then audio only.
 Video is paired with the best audio. The app remembers the last format and
-folder. Cancelling keeps partial data, so trying again can continue from it.
+folder. A pasted link is saved in the queue before anything else happens, and only you
+can remove it. If you back out of the choice, close the app, paste another link
+or the link cannot be read yet, it downloads with the defaults: the size used
+last time, or the best with that setting on. A folder that is gone is replaced
+by the last one that worked, or Downloads. Cancelling keeps partial data, so trying again can continue from it.
 Removing deletes the download's partial data, log and artwork, but never the
 saved movie.
 

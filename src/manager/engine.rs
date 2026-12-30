@@ -63,9 +63,9 @@ pub(super) trait Engine {
                 Ok(())
             })?;
         }
-        let (path, id) = w.db.job(j.id, false, |job| {
-            Ok((job.archive.clone(), job.identity.clone()))
-        })?;
+        // The download may have found its name and archive on the way.
+        let j = &w.db.job(j.id, false, |job| Ok(job.clone()))?;
+        let (path, id) = (j.archive.clone(), j.identity.clone());
         ensure!(
             landed(&j.work, &j.dest),
             "published movie missing or replaced"
@@ -376,7 +376,12 @@ impl Engine for Backend {
                     j.identity.as_ref().is_none_or(|prev| prev == &id),
                     "media identity changed"
                 );
-                w.db.job(j.id, true, |job| {
+                w.db.transaction(true, |jobs| {
+                    let at = jobs
+                        .iter()
+                        .position(|job| job.id == j.id)
+                        .context("unknown job")?;
+                    let mut job = jobs[at].clone();
                     let details = ["resolution", "vcodec", "acodec"]
                         .iter()
                         .filter_map(|k| data[k].as_str())
@@ -390,6 +395,14 @@ impl Engine for Backend {
                     job.title = data["title"].as_str().map(String::from);
                     job.identity = Some(id.clone());
                     job.archive = archive.clone();
+                    if job.unnamed
+                        && let Some(title) = &job.title
+                        && let Some(folder) = job.dest.parent()
+                    {
+                        job.dest = free_name(folder, title, jobs, Some(job.id));
+                        job.unnamed = false;
+                    }
+                    jobs[at] = job;
                     Ok(())
                 })?;
                 if !j.again

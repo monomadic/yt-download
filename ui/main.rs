@@ -10,7 +10,7 @@ mod tests;
 mod titlebar;
 mod view;
 use anyhow::Result;
-use controller::{Last, Task, Update};
+use controller::{Last, Settle, Task, Update};
 use gpu::Gpu;
 use objc2::rc::Retained;
 use settings::{Preferences, Settings};
@@ -28,7 +28,7 @@ use winit::{
     platform::macos::WindowAttributesExtMacOS,
     window::{Window, WindowId},
 };
-use yt_download::{Manager, Snapshot, State};
+use yt_download::{Action, Manager, Snapshot, State};
 
 /// The design's window sizes: the queue alone, then with the preview.
 const QUEUE: [f32; 2] = [680., 640.];
@@ -97,14 +97,40 @@ impl App {
                 self.show(true);
             }
             Hit::Toggle => self.show(!self.view.preview),
-            Hit::Paste if self.view.adding.is_some() => {}
+            // The open choice stays open. This link takes the defaults.
+            Hit::Paste if self.view.adding.is_some() => {
+                self.send(Task::Keep(self.view.folder.clone()));
+            }
             Hit::Paste => {
                 self.reading += 1;
                 self.view.adding = Some(Adding::new(self.view.preview));
                 self.show(true);
-                self.send(Task::Read(self.reading));
+                self.send(Task::Read(self.reading, self.view.folder.clone()));
             }
-            Hit::Cancel => self.finish_adding(),
+            Hit::Defaults => {
+                // Before the link is saved, `Update::Held` finds nobody waiting
+                // and does this instead.
+                if let Some(a) = &self.view.adding
+                    && let Some(id) = a.id
+                {
+                    let choice = a.draft.clone().map(|d| {
+                        let first = self.first_choice(&d);
+                        (Box::new(d), first)
+                    });
+                    self.send(Task::Settle(Settle {
+                        choice,
+                        folder: Some(self.view.folder.clone()),
+                        ..Settle::defaults(id)
+                    }));
+                }
+                self.finish_adding();
+            }
+            Hit::Discard => {
+                if let Some(id) = self.view.adding.as_ref().and_then(|a| a.id) {
+                    self.send(Task::Control(id, Action::Cancel));
+                    self.finish_adding();
+                }
+            }
             Hit::Choose(i) => {
                 if let Some(a) = &mut self.view.adding {
                     a.choice = i;
@@ -112,11 +138,16 @@ impl App {
             }
             Hit::Download => {
                 if let Some(a) = &self.view.adding
-                    && let Some(draft) = a.draft.clone()
+                    && let (Some(id), Some(draft)) = (a.id, a.draft.clone())
                 {
                     let (choice, folder) = (a.choice, self.view.folder.clone());
                     self.view.last_format = draft.options.get(choice).map(|o| o.label.clone());
-                    self.send(Task::Add(Box::new(draft), choice, folder));
+                    self.send(Task::Settle(Settle {
+                        id,
+                        choice: Some((Box::new(draft), choice)),
+                        folder: Some(folder),
+                        remember: true,
+                    }));
                     self.finish_adding();
                 }
             }
@@ -133,6 +164,14 @@ impl App {
             Hit::Reveal(id) => self.send(Task::Reveal(id)),
             Hit::Setup => self.send(Task::Setup),
             Hit::Dismiss => {}
+        }
+    }
+    /// The format used when none is chosen. The best is listed first.
+    fn first_choice(&self, draft: &preview::Draft) -> usize {
+        if self.preferences.settings().best_quality {
+            0
+        } else {
+            draft.preferred(self.view.last_format.as_deref())
         }
     }
     fn finish_adding(&mut self) {
@@ -200,13 +239,15 @@ impl App {
                 }
                 Update::Log(id, log) => v.log = Some((id, log)),
                 Update::Message(m) => v.message = m,
-                Update::Added(id) => v.cursor = Some(id),
                 Update::Folder(folder) => v.folder = folder,
-                Update::Host(n, host) if n == self.reading => {
-                    if let Some(a) = &mut v.adding {
-                        a.host = host;
+                Update::Held(n, id, host) => match &mut v.adding {
+                    Some(a) if n == self.reading => {
+                        (a.id, a.host) = (Some(id), host);
+                        v.cursor = Some(id);
                     }
-                }
+                    // Backed out already.
+                    _ => self.send(Task::Settle(Settle::defaults(id))),
+                },
                 Update::Line(n, line) if n == self.reading => {
                     if let Some(a) = &mut v.adding {
                         a.log.push(line);
@@ -214,12 +255,10 @@ impl App {
                 }
                 Update::Read(n, Ok(draft)) if n == self.reading => {
                     let best = self.preferences.settings().best_quality;
+                    let choice = self.first_choice(&draft);
+                    let v = &mut self.view;
                     if let Some(a) = &mut v.adding {
-                        // The best format is listed first.
-                        a.choice = match best {
-                            true => 0,
-                            false => draft.preferred(v.last_format.as_deref()),
-                        };
+                        a.choice = choice;
                         a.draft = Some(*draft);
                         // A folder that is gone has to be chosen again.
                         if best && v.folder.is_dir() {
@@ -228,10 +267,20 @@ impl App {
                     }
                 }
                 Update::Read(n, Err(e)) if n == self.reading => {
-                    v.message = e;
-                    self.finish_adding();
+                    // Without an ID there was no link to save.
+                    let saved = v.adding.as_ref().is_some_and(|a| a.id.is_some());
+                    self.action(Hit::Defaults);
+                    self.view.message = match saved {
+                        true => {
+                            format!(
+                                "{}. The link is still in the queue.",
+                                e.trim_end_matches('.')
+                            )
+                        }
+                        false => e,
+                    };
                 }
-                Update::Host(..) | Update::Line(..) | Update::Read(..) => {}
+                Update::Line(..) | Update::Read(..) => {}
             }
         }
         any
@@ -456,6 +505,7 @@ fn capture(dir: &std::path::Path) -> Result<()> {
                 }),
                 duration: Some(400.),
                 uploaded: Some("20261012".into()),
+                held: false,
                 finished: match id {
                     4 => Some(now + 160),
                     3 => Some(now - 86400),
@@ -542,22 +592,20 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     view.browsers = true;
     shot(&mut view, PREVIEW_LEAST, "13-other-browsers");
     let mut adding = Adding::new(true);
+    adding.id = Some(9);
     adding.host = "youtube.com".into();
     adding.log = log(&start[..3]);
     view.adding = Some(adding);
     shot(&mut view, PREVIEW, "6-reading");
-    let mut draft = preview::Draft::from_info(
-        "https://youtube.com/watch".into(),
-        yt_download::Inspection {
-            metadata: serde_json::json!({"title":"A week in the high cabin","duration":724}),
-            formats: serde_json::json!([
+    let mut draft = preview::Draft::from_info(yt_download::Inspection {
+        metadata: serde_json::json!({"title":"A week in the high cabin","duration":724}),
+        formats: serde_json::json!([
  {"format_id":"140","vcodec":"none","acodec":"aac","filesize":6_000_000},
  {"format_id":"135","height":480,"vcodec":"avc1","acodec":"none","filesize":160_000_000},
  {"format_id":"136","height":720,"vcodec":"avc1","acodec":"none","filesize":304_000_000},
  {"format_id":"137","height":1080,"vcodec":"avc1","acodec":"none","filesize":600_000_000},
  {"format_id":"313","height":2160,"vcodec":"vp9","acodec":"none","filesize":2_100_000_000u64}]),
-        },
-    );
+    });
     draft.picture = Some(fixture(4, [1280, 720]));
     if let Some(a) = &mut view.adding {
         a.choice = draft.preferred(Some("1080p"));

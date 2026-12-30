@@ -82,8 +82,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     assert server.resumed, "expected yt-dlp to resume an actual byte range"
     server.slow = False
     sp.run(["cargo", "test", "--locked", "--offline", "--test", "library", "--",
-            "--ignored", "embedded_native_download"], check=True, timeout=60,
-           env=dict(os.environ, YT_TEST_URL=url))
+            "--ignored", "embedded_"], check=True, timeout=60,
+           env=dict(os.environ, YT_TEST_URL=url, YT_DOWNLOAD_ARCHIVE="", XDG_CONFIG_HOME=tmp))
     run("resume", "2")
     run("run", "2")
     print(run("list"))

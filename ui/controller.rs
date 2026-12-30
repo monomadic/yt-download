@@ -14,15 +14,18 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use yt_download::{Action, Download, LogLine, Manager, Snapshot, State};
+use yt_download::{Action, LogLine, Manager, Snapshot, State};
 
 pub enum Task {
     /// Follow this download's log and load its picture.
     Watch(Option<u64>),
-    /// Read the link on the clipboard. The number marks its answers.
-    Read(u64),
-    /// Queue a link with one of its formats, saved in a folder.
-    Add(Box<Draft>, usize, PathBuf),
+    /// Save the link on the clipboard in the queue, then read it. The number
+    /// marks its answers.
+    Read(u64, PathBuf),
+    /// Save the link on the clipboard and download it with the defaults.
+    Keep(PathBuf),
+    /// Let a saved link go ahead.
+    Settle(Settle),
     Folder(PathBuf),
     Control(u64, Action),
     Remove(u64),
@@ -34,6 +37,14 @@ pub enum Task {
     Settings(Settings),
     Setup,
 }
+pub struct Settle {
+    pub id: u64,
+    /// One of the formats that were read, or None for the default.
+    pub choice: Option<(Box<Draft>, usize)>,
+    pub folder: Option<PathBuf>,
+    /// The person chose this, so offer it first next time.
+    pub remember: bool,
+}
 pub enum Update {
     Queue(Vec<Snapshot>),
     Thumbnail(u64, Image),
@@ -41,10 +52,9 @@ pub enum Update {
     Size(u64, u64),
     Log(u64, Vec<LogLine>),
     Message(String),
-    Added(u64),
     Folder(PathBuf),
-    /// Answers to `Task::Read`, by its number.
-    Host(u64, String),
+    /// Answers to `Task::Read`, by its number. First the saved download and its site.
+    Held(u64, u64, String),
     Line(u64, LogLine),
     Read(u64, Result<Box<Draft>, String>),
 }
@@ -73,59 +83,71 @@ impl Last {
     }
 }
 
-/// A free .mkv path named after the video.
-fn destination(folder: &Path, title: &str, taken: &HashSet<PathBuf>) -> PathBuf {
-    let mut name: String = title
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/:\\".contains(c) {
-                '-'
-            } else {
-                c
-            }
-        })
-        .take(100)
-        .collect();
-    name = name.trim().trim_start_matches('.').trim().into();
-    if name.is_empty() {
-        name = "Video".into();
+impl Settle {
+    pub fn defaults(id: u64) -> Self {
+        Self {
+            id,
+            choice: None,
+            folder: None,
+            remember: false,
+        }
     }
-    (1..)
-        .map(|n| match n {
-            1 => folder.join(format!("{name}.mkv")),
-            n => folder.join(format!("{name} {n}.mkv")),
-        })
-        .find(|p| !p.exists() && !taken.contains(p))
-        .unwrap()
 }
-fn add(manager: &Manager, draft: &Draft, index: usize, folder: &Path) -> Result<u64> {
-    let choice = draft.options.get(index).context("Choose a format")?;
-    let folder = folder
-        .canonicalize()
-        .context("That folder is not there any more. Choose another one.")?;
-    let taken = manager
-        .snapshot()?
-        .into_iter()
-        .map(|j| j.destination)
-        .collect();
-    let mut request = Download::new(&draft.url, destination(&folder, &draft.title, &taken));
-    request.format = choice.selector.clone();
-    request.paused = !Settings::load(manager).start;
-    let id = manager.enqueue(request)?;
-    if let (Some(small), Some(large)) = (&draft.thumbnail, &draft.picture) {
-        let _ = preview::save(manager, id, small, large);
-    }
-    let last = Last {
-        folder: Some(folder),
-        format: Some(choice.label.clone()),
-    };
-    let _ = last.save(manager);
-    Ok(id)
-}
-fn read(number: u64, tx: &mpsc::Sender<Update>) -> Result<Draft> {
+/// Save the link on the clipboard. From here on only the person can lose it.
+fn hold(manager: &Manager, folder: &Path) -> Result<(u64, String)> {
     let url = preview::clipboard()?;
-    let host = url::Url::parse(&url)?.host_str().unwrap_or("").to_owned();
-    let _ = tx.send(Update::Host(number, host));
+    if folder.is_dir()
+        && let Ok(id) = manager.hold(&url, folder)
+    {
+        return Ok((id, url));
+    }
+    // The usual folder may be on a drive that is not there.
+    let folder = browser::home()?.join("Downloads");
+    std::fs::create_dir_all(&folder)?;
+    Ok((manager.hold(&url, &folder)?, url))
+}
+/// The format to use when nobody chose one, before the formats are known: no
+/// larger than the one used last time.
+fn default_format(settings: Settings, last: Option<&str>) -> Option<String> {
+    let size = last.filter(|_| !settings.best_quality)?.split(' ').next()?;
+    if size == "Audio" {
+        return Some("ba/b".into());
+    }
+    let n: u32 = size.strip_suffix('p')?.parse().ok()?;
+    Some(format!("bv*[height<={n}]+ba/b[height<={n}]/bv*+ba/b"))
+}
+fn settle(manager: &Manager, s: &Settle) -> Result<()> {
+    let settings = Settings::load(manager);
+    let choice = s
+        .choice
+        .as_ref()
+        .and_then(|(d, i)| Some((d, d.options.get(*i)?)));
+    let format = match choice {
+        Some((_, option)) => option.selector.clone(),
+        None => default_format(settings, Last::load(manager).format.as_deref()),
+    };
+    let title = choice.map(|(d, _)| d.title.as_str());
+    let go = |folder| manager.settle(s.id, format.clone(), title, folder, settings.start);
+    let moved = go(s.folder.as_deref());
+    if let Err(e) = &moved {
+        // Never let a missing folder stop it. It stays where it was first put.
+        go(None).map_err(|_| anyhow::anyhow!("{e}"))?;
+    }
+    if let Some((draft, option)) = choice {
+        if let (Some(small), Some(large)) = (&draft.thumbnail, &draft.picture) {
+            let _ = preview::save(manager, s.id, small, large);
+        }
+        if s.remember && moved.is_ok() {
+            let last = Last {
+                folder: s.folder.clone(),
+                format: Some(option.label.clone()),
+            };
+            let _ = last.save(manager);
+        }
+    }
+    moved.context("That folder could not be used, so the download is going to its first folder.")
+}
+fn read(number: u64, url: String, tx: &mpsc::Sender<Update>) -> Result<Draft> {
     Draft::read(url, &mut |line| {
         let _ = tx.send(Update::Line(number, line));
     })
@@ -210,16 +232,35 @@ impl Controller {
                     });
                 }
             }
-            Task::Read(number) => {
+            Task::Read(number, folder) => {
+                let (id, url) = match hold(&manager, &folder) {
+                    Ok(held) => held,
+                    Err(e) => {
+                        self.send(Update::Read(number, Err(e.to_string())));
+                        return Ok(());
+                    }
+                };
+                let site = url::Url::parse(&url)?;
+                self.send(Update::Held(
+                    number,
+                    id,
+                    site.host_str().unwrap_or("").into(),
+                ));
                 thread::spawn(move || {
-                    let draft = read(number, &tx).map(Box::new).map_err(|e| e.to_string());
+                    let draft = read(number, url, &tx)
+                        .map(Box::new)
+                        .map_err(|e| e.to_string());
                     let _ = tx.send(Update::Read(number, draft));
                 });
             }
-            Task::Add(draft, index, folder) => {
-                let id = add(&manager, &draft, index, &folder)?;
+            Task::Keep(folder) => {
+                let (id, _) = hold(&manager, &folder)?;
                 self.started = None;
-                self.send(Update::Added(id));
+                settle(&manager, &Settle::defaults(id))?;
+            }
+            Task::Settle(s) => {
+                self.started = None;
+                settle(&manager, &s)?;
             }
             Task::Folder(current) => {
                 thread::spawn(move || {
@@ -292,6 +333,14 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
         started: None,
         watched: None,
     };
+    // Links whose choice was cut short when the app last closed.
+    for j in c.manager.snapshot().unwrap_or_default() {
+        if j.held
+            && let Err(e) = settle(&c.manager, &Settle::defaults(j.id))
+        {
+            c.send(Update::Message(e.to_string()));
+        }
+    }
     let mut known = HashSet::new();
     let mut finished = HashSet::new();
     let mut previous = None;
@@ -363,7 +412,7 @@ fn clearing_spares_what_is_still_going() {
     let add = |name: &str| {
         let to = dir.path().join(name);
         manager
-            .enqueue(Download::new("https://example.org/watch", to))
+            .enqueue(yt_download::Download::new("https://example.org/watch", to))
             .unwrap()
     };
     let (gone, again, unlisted) = (add("1.mkv"), add("2.mkv"), add("3.mkv"));
@@ -377,16 +426,93 @@ fn clearing_spares_what_is_still_going() {
     // A second click finds nothing and says nothing.
     clear(&manager, &[gone]).unwrap();
 }
+
 #[test]
-fn names_are_safe_and_free() {
+fn a_saved_link_survives_whatever_happens() {
     let dir = tempfile::tempdir().unwrap();
-    let at = |name: &str| dir.path().join(name);
-    let mut taken = HashSet::new();
-    let next = |title: &str, taken: &HashSet<PathBuf>| destination(dir.path(), title, taken);
-    assert_eq!(next("AC/DC: live", &taken), at("AC-DC- live.mkv"));
-    assert_eq!(next(" ../x", &taken), at("-x.mkv"));
-    assert_eq!(next("..", &taken), at("Video.mkv"));
-    std::fs::write(at("One.mkv"), "").unwrap();
-    taken.insert(at("One 2.mkv"));
-    assert_eq!(next("One", &taken), at("One 3.mkv"));
+    let manager = Manager::open(dir.path().join("queue")).unwrap();
+    let first = dir.path().join("first");
+    std::fs::create_dir(&first).unwrap();
+    let hold = || {
+        manager
+            .hold("https://www.example.org/watch", &first)
+            .unwrap()
+    };
+    let job = |id| {
+        let jobs = manager.snapshot().unwrap();
+        jobs.into_iter().find(|j| j.id == id).unwrap()
+    };
+    // Backing out before anything was read.
+    let id = hold();
+    assert!(job(id).held && job(id).state == State::Paused);
+    settle(&manager, &Settle::defaults(id)).unwrap();
+    assert!(!job(id).held && job(id).state == State::Queued);
+    // Choosing a folder that has since gone still downloads, and says so.
+    let id = hold();
+    let draft = Draft {
+        title: "A film".into(),
+        options: vec![preview::Choice {
+            label: "720p H.264".into(),
+            selector: Some("22".into()),
+            bytes: None,
+        }],
+        ..Draft::default()
+    };
+    let gone = Settle {
+        choice: Some((Box::new(draft), 0)),
+        folder: Some(dir.path().join("gone")),
+        remember: true,
+        ..Settle::defaults(id)
+    };
+    assert!(settle(&manager, &gone).is_err());
+    let j = job(id);
+    let to = first.canonicalize().unwrap().join("A film.mkv");
+    assert_eq!(
+        (j.state, j.format, j.destination),
+        (State::Queued, Some("22".into()), to)
+    );
+    // With starting turned off it waits, but it is there.
+    let settings = Settings {
+        start: false,
+        ..Settings::default()
+    };
+    settings.save(&manager).unwrap();
+    let id = hold();
+    settle(&manager, &Settle::defaults(id)).unwrap();
+    assert!(!job(id).held && job(id).state == State::Paused);
+}
+#[test]
+fn defaults_follow_the_last_format() {
+    let ask = Settings::default();
+    let best = Settings {
+        best_quality: true,
+        ..ask
+    };
+    let limit = default_format(ask, Some("720p H.264")).unwrap();
+    assert!(limit.starts_with("bv*[height<=720]+ba/"), "{limit}");
+    assert_eq!(default_format(ask, Some("Audio only")).unwrap(), "ba/b");
+    assert_eq!(default_format(ask, Some("Original")), None);
+    assert_eq!(default_format(ask, None), None);
+    assert_eq!(default_format(best, Some("720p H.264")), None);
+}
+#[test]
+fn closing_the_app_while_choosing_keeps_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = Manager::open(dir.path()).unwrap();
+    // Starting is turned off, so that nothing is fetched here.
+    let settings = Settings {
+        start: false,
+        ..Settings::default()
+    };
+    settings.save(&manager).unwrap();
+    let id = manager
+        .hold("https://example.org/watch", dir.path())
+        .unwrap();
+    let (tx, tasks) = mpsc::channel();
+    let (updates, rx) = mpsc::channel();
+    drop(tx);
+    control(manager.clone(), tasks, updates);
+    let jobs = manager.snapshot().unwrap();
+    assert!(jobs[0].id == id && !jobs[0].held && jobs[0].state == State::Paused);
+    assert!(!rx.try_iter().any(|u| matches!(u, Update::Message(_))));
 }
