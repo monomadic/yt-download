@@ -109,6 +109,21 @@ fn ytdlp() -> Command {
 }
 const META: &str =
     "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration,resolution,vcodec,acodec})j";
+/// Source details written as movie tags, besides yt-dlp's standard set. Each field
+/// falls back to empty, which matches nothing, so a missing one leaves no tag.
+const TAGS: [&str; 11] = [
+    "%(webpage_url|)s:(?P<meta_comment>.+)",
+    "%(webpage_url|)s:(?P<meta_purl>.+)",
+    "%(webpage_url|)s:(?P<meta_source_url>.+)",
+    "%(extractor|)s:(?P<meta_yt_dlp_extractor>.+)",
+    "%(id|)s:(?P<meta_yt_dlp_id>.+)",
+    "%(display_id|)s:(?P<meta_yt_dlp_slug>.+)",
+    "%(tags|)l:(?P<meta_keywords>.+)",
+    "%(cast,uploader|)l:(?P<meta_actors>.+)",
+    "%(channel,uploader|)s:(?P<meta_album_artist>.+)",
+    "%(channel,uploader|)s:(?P<meta_album>.+)",
+    "%(upload_date>%Y-%m-%d|)s:(?P<meta_date>.+)",
+];
 pub(super) fn inspect(url: &str, artwork: Option<&Path>) -> Result<Inspection> {
     let mut cmd = ytdlp();
     let jar = archive::cookie_jar()?;
@@ -256,6 +271,14 @@ impl Engine for Backend {
                     return Ok(Archived);
                 }
                 let mut cmd = base();
+                cmd.arg("--embed-metadata").args([
+                    "--postprocessor-args",
+                    // MP4 header labels ffmpeg would otherwise carry into the MKV.
+                    "Metadata+ffmpeg_o:-metadata major_brand= -metadata minor_version= -metadata compatible_brands=",
+                ]);
+                for tag in TAGS {
+                    cmd.args(["--parse-metadata", tag]);
+                }
                 cmd.current_dir(&j.work).args([
                     "--continue", "--no-overwrites", "--no-simulate",
                     // Fail rather than publish a movie with a missing segment.

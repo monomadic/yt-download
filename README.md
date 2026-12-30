@@ -84,6 +84,13 @@ Queue state lives in `~/.config/yt-download/queue.json` or the directory
 selected by `YT_DOWNLOAD_HOME`. State changes use a file lock and atomic
 replacement. The queue is local to this machine.
 
+## Metadata
+
+yt-dlp downloads are tagged with the title, description, chapters, date and
+source URL, plus actors, keywords, channel, and the extractor, ID and slug.
+Tags the site does not provide are left out. The set is built in, since
+downloads ignore yt-dlp's own metadata settings. Native jobs are not tagged.
+
 ## Archive
 
 The runner queries yt-dlp's Python configuration for the archive setting

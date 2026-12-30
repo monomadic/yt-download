@@ -52,7 +52,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     sp.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
             "testsrc2=size=640x360:rate=24", "-f", "lavfi", "-i",
             "anullsrc=r=48000:cl=stereo", "-t", "6", "-c:v", "libx264",
-            "-preset", "veryfast", "-g", "12", "-b:v", "2400k", "-c:a", "aac", src], check=True)
+            "-preset", "veryfast", "-g", "12", "-b:v", "2400k", "-c:a", "aac",
+            "-metadata", "major_brand=isom", "-metadata", "compatible_brands=isom", src], check=True)
     server.media = src.read_bytes()
     server.requests = []
     server.changed = False
@@ -88,6 +89,16 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     print(run("list"))
     assert all(j["state"] == "Done" for j in jobs())
     assert frames(src) == frames(root / "a.mkv") == frames(root / "b.mkv")
+    tags = json.loads(sp.check_output(["ffprobe", "-v", "error", "-show_entries",
+                      "format_tags", "-of", "json", root / "a.mkv"]))["format"]["tags"]
+    tags = {k.lower(): v for k, v in tags.items()}
+    assert tags["title"] == "media" and tags["yt_dlp_id"] == "media", tags
+    assert tags["purl"] == tags["comment"] == tags["source_url"] == url, tags
+    # Fields the site does not provide leave no placeholder tag.
+    assert not {"keywords", "actors", "album"} & tags.keys(), tags
+    assert "NA" not in tags.values(), tags
+    # MP4 header labels mean nothing in an MKV.
+    assert not {"major_brand", "compatible_brands"} & tags.keys(), tags
     assert archive.read_text().splitlines() == ["generic media"]
     run("add", url, "duplicate.mkv")
     run("run")
