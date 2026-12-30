@@ -15,6 +15,8 @@ use gpu::Gpu;
 use objc2::rc::Retained;
 use settings::{Preferences, Settings};
 use std::{
+    ffi::{OsStr, OsString},
+    path::PathBuf,
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
@@ -379,7 +381,23 @@ impl ApplicationHandler for App {
         w.request_redraw();
     }
 }
+/// PATH with the places yt-dlp and ffmpeg are installed. Finder and browsers
+/// start programs without them, and macOS does not always apply the bundle's own.
+fn tool_path(path: &OsStr, home: Option<PathBuf>) -> OsString {
+    let had: Vec<PathBuf> = std::env::split_paths(path).collect();
+    let mut dirs: Vec<PathBuf> = home
+        .map(|h| h.join(".local/bin"))
+        .into_iter()
+        .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
+        .filter(|d| !had.contains(d))
+        .collect();
+    dirs.extend(had);
+    std::env::join_paths(dirs).unwrap_or_else(|_| path.into())
+}
 fn main() -> Result<()> {
+    let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
+    // SAFETY: nothing else is running yet.
+    unsafe { std::env::set_var("PATH", tool_path(&path, browser::home().ok())) };
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("--native-host") => return browser::serve(args.next()),

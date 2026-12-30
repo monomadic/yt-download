@@ -60,7 +60,7 @@ print(json.dumps(path and yt_dlp.utils.expand_path(path)))"#,
         .output()?;
     ensure!(
         out.status.success(),
-        "yt-dlp configuration unavailable. Set YT_DOWNLOAD_PYTHON."
+        "yt-dlp configuration unavailable. Check that yt-dlp is installed, or set YT_DOWNLOAD_PYTHON."
     );
     let path: Option<PathBuf> = serde_json::from_slice(&out.stdout)?;
     Ok(path.map(std::path::absolute).transpose()?)

@@ -55,6 +55,16 @@ const QUEUE: [f32; 2] = [680., 640.];
 const WIDE: [f32; 2] = [1040., 640.];
 
 #[test]
+fn tools_are_found_however_the_app_was_opened() {
+    let path = |p: &str| crate::tool_path(p.as_ref(), Some("/Users/me".into()));
+    let bare = "/usr/bin:/bin:/usr/sbin:/sbin";
+    let full = format!("/Users/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:{bare}");
+    assert_eq!(path(bare), *full);
+    // One that has them already keeps its own order.
+    let own = "/venv/bin:/opt/homebrew/bin:/usr/local/bin:/Users/me/.local/bin:/bin";
+    assert_eq!(path(own), *own);
+}
+#[test]
 fn a_row_selects_and_its_button_acts() {
     let (mut view, mut text) = view(&[State::Running, State::Failed, State::Done]);
     let retry = Hit::Control(2, Action::Retry);
