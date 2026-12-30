@@ -155,12 +155,11 @@ queued jobs. Open the app to check progress or retry. A queued response
 confirms submission only. The helper searches ~/.local/bin, Homebrew and
 standard system paths for yt-dlp, ffmpeg and ffprobe.
 
-Cookies default to Off. For sign-in, select Chrome or Brave and enter the
-last component of Profile Path from chrome://version or brave://version
+Cookies default to Cookie Jar, described below. To have yt-dlp read a browser
+profile instead, select Chrome or Brave and enter the last component of Profile Path from chrome://version or brave://version
 (Default or Profile N). This setting persists for subsequent sends, including
 the context menu, until switched off. yt-dlp reads the selected profile
-locally and macOS may ask for Keychain access. The extension has no cookie
-permission. The queue stores the page URL, so send stable page links and
+locally and macOS may ask for Keychain access. The queue stores the page URL, so send stable page links and
 avoid signed media URLs or credentials in query strings.
 
 Run `python3 -B tests/browser.py` after building the UI to check registration,
@@ -176,8 +175,15 @@ the standalone native helper.
 
 ### Cookie Jar
 
-Choose Cookie Jar in the extension to use the file configured by yt-dlp's
-`--cookies` setting. Each job uses its own temporary copy, so refresh the
-original from your signed-in browser when needed. For a failed job, open
+With Cookie Jar selected, one send copies the site's cookies from the clicked
+window into the jar, then queues the page. The extension needs access to
+cookies on all sites for this, but reads only the site being sent. If the copy
+fails, nothing is queued. A site with no cookies is sent as is. Choose Off to
+send without cookies.
+
+Writing the jar needs the separate `local.cookie_jar` native host, registered
+to accept this extension's ID. yt-dlp's `--cookies` setting must point at the
+same file. Each job uses its own temporary copy, so send again to refresh a
+session. Run `node tests/extension.mjs` to check the combined flow. For a failed job, open
 its details and choose Retry with Cookie Jar to reuse its destination.
 Reload the unpacked extension after updating its files.

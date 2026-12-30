@@ -10,13 +10,13 @@ async function init() {
   }
   el('title').textContent = tab.title || url.hostname;
   el('site').textContent = url.hostname;
-  const saved = (await chrome.storage.local.get('profile')).profile;
+  const {profile:saved = 'configured-jar'} = await chrome.storage.local.get('profile');
   if (saved) [browser.value, profile.value = 'Default'] = saved.split(':');
   function refresh() {
     const jar = browser.value === 'configured-jar';
     profile.hidden = !browser.value || jar;
     button.disabled = !profile.hidden && !/^(Default|Profile [1-9][0-9]{0,4})$/.test(profile.value);
-    el('note').textContent = jar ? 'Use the local cookie file configured in yt-dlp for future sends.' : browser.value
+    el('note').textContent = jar ? 'Copies this site’s cookies to your jar, then sends the page.' : browser.value
       ? 'yt-dlp reads this profile locally for future sends. Use its folder name, e.g. Default or Profile 2.'
       : 'Use cookies only for sites that require sign-in.';
   }
@@ -27,7 +27,7 @@ async function init() {
   refresh();
   button.onclick = async () => {
     button.disabled = true;
-    const result = await chrome.runtime.sendMessage({action:'send',url:url.href,title:tab.title || ''});
+    const result = await chrome.runtime.sendMessage({action:'send',url:url.href,title:tab.title || '',tabId:tab.id});
     el('status').textContent = result.message;
     if (result.status === 'error') refresh();
   };

@@ -1,14 +1,18 @@
 {
   "manifest_version": 3,
   "name": "yt-download",
-  "version": "0.1.0",
-  "description": "Send a page or link to your local yt-download queue.",
+  "version": "0.2.0",
+  "description": "Copy a site's cookies for yt-dlp and send the page to your local yt-download queue.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0rJipLdPbSvWnem2Oo/+ulh4a6ERbIBbL3n6ZFxffA2pQSOnq/kDp5nzZ12Nf2eu5JIHyqUOHUa37VyXe5WUKBc40FK8P6GaI3OY28x0eKfRHolae7Ge8FUVg7F2Jn0YJrz9YKEJrpmNBWec5NHPwl8q9odj+PWlPRyZAToTDI4pK5+yl03Qpru/X3scvBJndVseWhODyhU+wBZq71MLauntx2e0PtaKZTytqFPlm32Rl0YtQv2PWjlHV3SKM4sDQZ8yabXb1aK98ujBirdryPgScR5bwZxYYxaDXOq9qPzCbsPc5ibAdCa6CKjdY30L3YgeHx3TWdN7FwkmZuGYZwIDAQAB",
   "permissions": [
     "activeTab",
+    "cookies",
     "nativeMessaging",
     "storage",
     "contextMenus"
+  ],
+  "host_permissions": [
+    "<all_urls>"
   ],
   "action": {
     "default_popup": "popup.html"
