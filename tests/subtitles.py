@@ -55,5 +55,15 @@ with tempfile.TemporaryDirectory() as tmp:
     text = sp.check_output(["ffmpeg", "-loglevel", "error", "-i", movie, "-map", "0:s",
                             "-f", "srt", "-"], text=True)
     assert "hello en" in text and "hello fr" not in text, text
+    # Compare every decoded video frame and audio block, independently of the
+    # different container time bases and ordering.
+    def decoded(path, stream):
+        data = sp.check_output(["ffmpeg", "-v", "error", "-xerror", "-i", path, "-map", stream,
+                                "-f", "framemd5", "-"], text=True)
+        return [line.rsplit(",", 1)[-1].strip() for line in data.splitlines() if not line.startswith("#")]
+
+    for stream in ["0:v", "0:a"]:
+        source = decoded(site / "video.m3u8", stream)
+        assert source and source == decoded(movie, stream), stream
     assert not Path(job["work"]).exists(), "staging files left behind"
     print("PASS embedded English subtitles in MKV")

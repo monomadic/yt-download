@@ -1,8 +1,11 @@
 //! Headless queue. The runner lease is separate from the short transaction lock
 //! so controls remain usable from another process during a transfer.
 mod archive;
+mod container;
 mod engine;
 mod log;
+mod metadata;
+mod transfer;
 use State::*;
 use anyhow::{Context, Result, bail, ensure};
 pub use engine::Backend;
@@ -69,6 +72,8 @@ struct Job {
 #[derive(Serialize, Deserialize)]
 struct Queue {
     version: u32,
+    #[serde(default)]
+    last_id: u64,
     jobs: Vec<Job>,
 }
 struct Store {
@@ -77,6 +82,9 @@ struct Store {
 }
 impl Store {
     fn transaction<T>(&self, write: bool, f: impl FnOnce(&mut Vec<Job>) -> Result<T>) -> Result<T> {
+        self.with_queue(write, |q| f(&mut q.jobs))
+    }
+    fn with_queue<T>(&self, write: bool, f: impl FnOnce(&mut Queue) -> Result<T>) -> Result<T> {
         let lock = File::options()
             .create(true)
             .truncate(false)
@@ -88,12 +96,15 @@ impl Store {
             Ok(file) => serde_json::from_reader(file)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Queue {
                 version: 1,
+                last_id: 0,
                 jobs: vec![],
             },
             Err(e) => return Err(e.into()),
         };
         ensure!(q.version == 1, "unsupported queue version");
-        let result = f(&mut q.jobs)?;
+        // Never let a late worker or a thumbnail update target a newly reused job ID.
+        q.last_id = q.last_id.max(q.jobs.last().map_or(0, |job| job.id));
+        let result = f(&mut q)?;
         if write {
             let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
             serde_json::to_writer(&mut tmp, &q)?;
@@ -143,12 +154,9 @@ impl Store {
             backend == Backend::YtDlp || (format.is_none() && browser.is_none()),
             "native fixtures do not support yt-dlp options"
         );
-        self.transaction(true, |jobs| {
-            let id = jobs
-                .last()
-                .map_or(0, |j| j.id)
-                .checked_add(1)
-                .context("job limit")?;
+        self.with_queue(true, |q| {
+            let jobs = &mut q.jobs;
+            let id = q.last_id.checked_add(1).context("job limit")?;
             if unique {
                 if jobs.iter().any(|j| {
                     j.url == url && matches!(j.state, Running | Queued | Recording | Paused)
@@ -174,6 +182,7 @@ impl Store {
                 "destination occupied"
             );
             let work = work_dir(&parent)?;
+            q.last_id = id;
             jobs.push(Job {
                 id,
                 backend,
@@ -463,7 +472,7 @@ pub fn inspect(url: &str) -> Result<Inspection> {
     engine::inspect(url, None, &mut |_| {})
 }
 
-/// Inspect one link and ask yt-dlp for artwork in an empty temporary directory.
+/// Inspect one link and fetch its artwork in an empty temporary directory.
 pub fn inspect_with_artwork(url: &str, dir: &Path) -> Result<Inspection> {
     inspect_with_log(url, dir, &mut |_| {})
 }
@@ -512,6 +521,22 @@ impl Manager {
     /// are removed before a line is stored.
     pub fn log(&self, id: u64) -> Result<Vec<LogLine>> {
         log::read(&self.0.directory, id)
+    }
+    /// Cheap change detection for clients following a job from another process.
+    pub fn metadata_modified(&self, id: u64) -> Result<Option<std::time::SystemTime>> {
+        match fs::metadata(metadata::path(&self.0.directory, id)) {
+            Ok(m) => Ok(Some(m.modified()?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    /// Descriptive fields from the last extraction, without request credentials.
+    pub fn metadata(&self, id: u64) -> Result<Option<serde_json::Value>> {
+        match File::open(metadata::path(&self.0.directory, id)) {
+            Ok(file) => Ok(Some(serde_json::from_reader(file)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
     }
     pub fn enqueue(&self, request: Download) -> Result<u64> {
         self.0.add(request, false, false)?.context("missing job")
@@ -640,8 +665,8 @@ impl Manager {
         {
             let _ = fs::remove_dir_all(&job.work);
         }
-        // The next job may be given this number.
         log::forget(&self.0.directory, id);
+        let _ = fs::remove_file(metadata::path(&self.0.directory, id));
         for name in [format!("{id}"), format!("{id}.jpg")] {
             let _ = fs::remove_file(self.artwork_dir().join(name));
         }

@@ -1,7 +1,10 @@
 # yt-download
 
-Headless Rust download manager for macOS. Build with Cargo and a sibling
-`../frontload` checkout. Put yt-dlp, ffmpeg and ffprobe on PATH.
+Rust download manager for macOS. Build with Cargo and the Xcode command line
+tools. Cargo fetches Frontload and frontload-containers at the same pinned
+Git revision. The UI also uses the sibling `../figleaf` checkout. Put yt-dlp
+on PATH for extraction and see [Archive](#archive) for Python configuration.
+No FFmpeg, ffprobe or Frontload executable is required at runtime.
 
 ```sh
 cargo build --locked
@@ -25,7 +28,7 @@ formats as two JSON lines. Each job handles one item.
 Add `yt-download = { path = "../yt-download" }` under the client’s Cargo
 dependencies. Import `yt_download` from Rust. The CLI is a client of this
 same library. No CLI process, UI framework or async runtime is required.
-The external media tools above are still needed.
+The library uses the same installed yt-dlp extractor as the app.
 
 ```rust
 use yt_download::{Action, Download, Manager};
@@ -68,17 +71,20 @@ Run these in a second terminal. Use the numeric ID printed by add.
 The runner drains the queue and exits when idle. Start it again after
 adding or resuming jobs if it has exited. The worker limit defaults to two
 and accepts 1–16. List shows job ID, state, engine, destination, then
-yt-dlp's current transfer bytes, total bytes, bytes/second and ETA in seconds
+current transfer bytes, total bytes, bytes/second and ETA in seconds
 when available. These numbers can reset between audio and video.
 
-Pause and cancel stop the child process group and preserve staging files.
-Resume requeues paused jobs. Retry requeues failed or cancelled jobs.
-Continuing from the last byte depends on yt-dlp and the server. HLS and
-DASH downloads fetch four segments at once, and a segment that stays
-unavailable fails the job instead of leaving a gap. After a
+Pause and cancel stop extraction or signal the Rust workers. A blocking read
+or container operation can take time to return. Resume requeues paused jobs.
+Retry requeues failed or cancelled jobs. Direct HTTP resumes compare length,
+response validators and up to 4096 overlapping bytes. A server that ignores a
+range starts the transfer over. HLS and DASH fetch up to four segments at
+once and commit them in order. A changed list of segment URLs starts over.
+A missing segment fails the job after retries. After a
 crash, rerun the queue once any surviving child has released its lease.
 The runner reclaims interrupted jobs. Output goes into a private sibling
-directory until ffprobe finds an audio or video stream. Publication
+directory until Frontload checks the layout and finds packets in every
+audio and video track. Publication
 refuses existing destinations. It hard-links the movie, or moves it on
 volumes without hard links such as exFAT. Keep staging directories
 until completion, including when archive recording fails.
@@ -89,13 +95,25 @@ replacement. The queue is local to this machine.
 
 ## Metadata
 
-yt-dlp downloads are tagged with the title, description, chapters, date and
-source URL, plus actors, keywords, channel, and the extractor, ID and slug.
-Tags the site does not provide are left out. The set is built in, since
-downloads ignore yt-dlp's own metadata settings. Native jobs are not tagged.
+Select a download to see its scrollable **Metadata** tab during the transfer.
+**Log** switches back to progress messages. **Copy JSON** copies the document
+also returned by `manager.metadata(id)?`. It lives in `metadata-ID.json` beside
+the queue so progress updates do not rewrite potentially large format lists.
 
-Every yt-dlp download is saved as MKV, whatever the site serves. English
-subtitles are embedded when the site has them, but not automatic captions.
+Frontload writes that document to the Matroska `YT_DLP_METADATA` tag, preserving
+nested formats, chapter data, counts and site-specific fields. It also writes
+chapters, the segment title and ordinary tags for players, including description,
+date, source page, cast, keywords, channel and extractor IDs. The app excludes
+empty fields, private extractor internals, cookies, request headers, signed
+media locations and fragment instructions. Page links retain only selected
+public identifiers in their query strings. Remember that public descriptions
+and channel names travel with the movie. The original submitted URL remains
+in the local queue. The separate portable fixture backend does not add tags.
+
+English text subtitle tracks are embedded as SubRip when available. The
+app skips automatic captions. ImageIO processes poster images and saves
+JPEG previews. For MKV artwork without a poster, Frontload wraps a sync
+sample in a temporary MP4 for AVFoundation. Codec support depends on macOS.
 
 ## Archive
 
@@ -115,8 +133,18 @@ media can both transfer before either has recorded completion.
 
 ## Engines and tests
 
-The default yt-dlp backend uses its normal partial files, format selection
-and MKV remuxing. It does not yet produce portable Frontload checkpoints.
+The default backend keeps its existing `YtDlp` queue name for compatibility.
+yt-dlp runs in simulation mode to resolve the page and formats. Rust fetches
+the selected streams, subtitles and artwork over HTTP(S). Frontload copies
+Matroska/WebM, remuxes MP4/MOV and supported MPEG-TS, and interleaves separate
+streams without re-encoding. Reserve space for the source files, temporary
+remuxes and final MKV. No external merger runs as a fallback.
+
+Finite unencrypted HLS and explicit DASH fragments are supported. Live streams,
+encrypted or discontinuous HLS, changing initialization segments and DASH
+byte-range fragments are unsupported. Unsupported tracks can fail a job.
+Existing yt-dlp partial files are not imported. Normal job staging is local
+to the queue and does not yet use portable Frontload checkpoints.
 The experimental native backend accepts `queue add URL FILE.mkv --native`
 only for the single-input loopback MKV fixtures. The separate-stream native
 experiment still uses the original pair command. See [TASKS.md](TASKS.md)
@@ -124,12 +152,17 @@ for limitations and [PROPOSAL.md](PROPOSAL.md) for the planned app.
 
 ```sh
 python3 -B tests/manager.py
+python3 -B tests/streams.py
+python3 -B tests/subtitles.py
 python3 -B tests/portable.py
 python3 -B tests/exfat.py
 python3 -B tests/paired.py
 ```
 
-These tests use isolated synthetic media and loopback HTTP. The manager
+These tests use isolated synthetic media and loopback HTTP. FFmpeg and
+ffprobe generate the fixtures and independently check the outputs.
+`tests/streams.py` puts failing substitutes for both and the Frontload CLI
+on the worker PATH and checks they are never called. The manager
 test needs an importable yt_dlp in the helper environment.
 
 ## Figleaf desktop client
@@ -187,8 +220,7 @@ When a site wants a sign-in, the preview offers to retry with the sign-in from
 Safari, Chrome, Brave or Firefox, or with Cookie Jar. macOS lets the app read
 Safari's only with Full Disk Access.
 
-The log is yt-dlp's own output with links, media IDs, tokens, cookies and the home folder's
-path taken out. It is kept in `logs` in the queue profile and is readable only
+The log combines cleaned extractor messages with the app's own progress updates. It is kept in `logs` in the queue profile and is readable only
 by you. Artwork is kept beside it. A finished download without artwork uses a
 frame of the movie.
 
@@ -220,7 +252,7 @@ Browser sends use the default queue, best available format and a numbered
 MKV in ~/Downloads. Sending starts a background queue run, including other
 queued jobs. Open the app to check progress or retry. A queued response
 confirms submission only. The helper searches ~/.local/bin, Homebrew and
-standard system paths for yt-dlp, ffmpeg and ffprobe.
+standard system paths for yt-dlp.
 
 Cookies default to Cookie Jar, described below. To have yt-dlp read a browser
 profile instead, select Chrome or Brave and enter the last component of Profile Path from chrome://version or brave://version

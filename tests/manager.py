@@ -73,13 +73,15 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             break
         time.sleep(.02)
     assert jobs()[0]["progress"], jobs()
+    assert json.loads((root / "metadata-1.json").read_text())["title"] == "media"
+    assert not (root / "a.mkv").exists()
     run("run", fail=True)
     run("pause", "1")
     assert child.wait(timeout=20) == 0
     assert [j["state"] for j in jobs()] == ["Paused", "Paused"]
     run("resume", "1")
     run("run", "2")
-    assert server.resumed, "expected yt-dlp to resume an actual byte range"
+    assert server.resumed, "expected Rust to resume an actual byte range"
     server.slow = False
     sp.run(["cargo", "test", "--locked", "--offline", "--test", "library", "--",
             "--ignored", "embedded_"], check=True, timeout=60,
@@ -133,7 +135,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     assert all(j["state"] == "Running" and j["progress"] for j in jobs()[-2:])
     child.kill()
     child.wait(timeout=10)
-    # The old children hold the runner lock until they exit.
+    # Extraction children may still hold the runner lock until they exit.
     for _ in range(100):
         result = sp.run([*cmd, "run"], cwd=root, env=env, capture_output=True, timeout=45)
         if not result.returncode:

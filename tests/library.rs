@@ -59,6 +59,11 @@ fn removing_a_job_keeps_the_movie() -> anyhow::Result<()> {
     manager.remove(id)?;
     assert!(manager.snapshot()?.is_empty() && manager.log(id)?.is_empty());
     assert!(staged() == 0 && movie.is_file());
+    let next = manager.enqueue(Download::new(
+        "https://example.org/next",
+        root.path().join("next.mkv"),
+    ))?;
+    assert!(next > id, "stale workers must not write to a reused ID");
     Ok(())
 }
 

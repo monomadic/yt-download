@@ -19,12 +19,12 @@ use yt_download::{Action, Browser, LogLine, Snapshot, State::*};
 /// With opacity: the desktop shows faintly through the window.
 const WINDOW: u32 = 0x000000e0;
 const RAISED: u32 = 0x17171b;
-const CONTROL: u32 = 0x41424b;
+pub(crate) const CONTROL: u32 = 0x41424b;
 const CONTROL_HOVER: u32 = 0x5a5b67;
 const LINE: u32 = 0x393a42;
 const TRACK: u32 = 0x4a4b55;
-const PRIMARY: u32 = 0xf6f6fb;
-const SECONDARY: u32 = 0xafb1bd;
+pub(crate) const PRIMARY: u32 = 0xf6f6fb;
+pub(crate) const SECONDARY: u32 = 0xafb1bd;
 const TERTIARY: u32 = 0x858894;
 const ACCENT: u32 = 0xff6900;
 const ACCENT_HOVER: u32 = 0xff8a3d;
@@ -33,7 +33,7 @@ const DANGER: u32 = 0xff8c84;
 /// With opacity: the strip behind the words on the artwork.
 const SCRIM: u32 = 0x101717d1;
 // Font slots, as `gpu` loads them.
-const REGULAR: usize = 0;
+pub(crate) const REGULAR: usize = 0;
 const SEMIBOLD: usize = 1;
 const MEDIUM: usize = 2;
 /// Height of the header, which doubles as the window's title bar.
@@ -71,6 +71,8 @@ pub enum Hit {
     Clear,
     Open(u64),
     Reveal(u64),
+    Details(bool),
+    CopyMetadata,
     /// Copy the log.
     Copy,
     /// Offer other browsers' sign-ins.
@@ -107,6 +109,7 @@ pub struct View {
     pub picture: Option<(u64, Image)>,
     pub sizes: HashMap<u64, u64>,
     pub log: Option<(u64, Vec<LogLine>)>,
+    pub inspector: crate::metadata::Inspector,
     /// The selected download, which the keys and the preview follow.
     pub cursor: Option<u64>,
     pub preview: bool,
@@ -518,6 +521,12 @@ impl View {
                 .first
                 .saturating_add_signed(self.format_scroll.trunc() as isize);
             self.format_scroll = self.format_scroll.fract();
+        } else if self.adding.is_none()
+            && self.inspector.id.is_some()
+            && self.inspector.id == self.cursor
+            && !self.inspector.log
+        {
+            self.inspector.scroll(by);
         } else {
             self.log_offset.0 = (self.log_offset.0 - by).clamp(0., self.log_offset.1);
         }
@@ -979,7 +988,16 @@ impl View {
         title: &str,
         source: &str,
     ) -> Rect {
-        let h = (r.h * 0.46).min(r.w * 9. / 16.).min(r.h - 232.).round();
+        let details = self.adding.is_none()
+            && self.inspector.id.is_some()
+            && self.inspector.id == self.cursor;
+        let h = if details {
+            (r.h * 0.36).min(r.h - 306.).max(64.)
+        } else {
+            (r.h * 0.46).min(r.h - 232.)
+        }
+        .min(r.w * 9. / 16.)
+        .round();
         let art = Rect { h, ..r };
         if let Some(img) = image {
             // All of the picture in its own proportions, with bars beside or above it.
@@ -1158,6 +1176,47 @@ impl View {
             Queued => "The log starts with the download.",
             _ => "No log was kept for this download.",
         };
+        if self.inspector.id == Some(j.id) {
+            block(c, Rect::new(body.x, body.y, body.w, 1.), LINE);
+            for (name, dx, width, is_log) in [("Metadata", 0., 62., false), ("Log", 78., 26., true)]
+            {
+                let r = Rect::new(body.x + dx, body.y + 8., width, 28.);
+                let hover = self.target(r, Hit::Details(is_log));
+                let active = self.inspector.log == is_log;
+                let color = if active || hover { PRIMARY } else { TERTIARY };
+                c.text(label(
+                    Rect::new(r.x, r.y + 6., r.w, 16.),
+                    name,
+                    color,
+                    12.,
+                    MEDIUM,
+                ));
+                if active {
+                    block(
+                        c,
+                        Rect::new(r.x, r.y + 26., if is_log { 21. } else { 54. }, 2.),
+                        ACCENT,
+                    );
+                }
+            }
+            if !self.inspector.log {
+                self.button(
+                    c,
+                    [body.x + body.w, body.y + 10.],
+                    true,
+                    Kind::Small,
+                    "Copy JSON",
+                    Hit::CopyMetadata,
+                    text,
+                );
+                self.inspector.draw(
+                    c,
+                    Rect::new(body.x, body.y + 46., body.w, body.h - 46.),
+                    text,
+                );
+                return;
+            }
+        }
         self.log(c, body, live, empty, text);
     }
     fn log(
@@ -1168,19 +1227,26 @@ impl View {
         empty: &str,
         text: &mut dyn Backend,
     ) {
-        block(c, Rect::new(r.x, r.y, r.w, 1.), LINE);
-        let at = [r.x, r.y + 13.];
+        let tabs = self.adding.is_none()
+            && self.inspector.id.is_some()
+            && self.inspector.id == self.cursor;
+        if !tabs {
+            block(c, Rect::new(r.x, r.y, r.w, 1.), LINE);
+        }
+        let at = [r.x, r.y + 10.];
         let mut lines: Vec<LogLine> = self.lines().to_vec();
         if lines.is_empty() && live.is_none() {
             let line = Rect::new(r.x, at[1] + 5., r.w, 14.);
-            c.text(label(line, "Log", SECONDARY, 11., MEDIUM));
+            if !tabs {
+                c.text(label(line, "Log", SECONDARY, 11., MEDIUM));
+            }
             let line = Rect::new(r.x, at[1] + 35., r.w, 16.);
             c.text(label(line, empty, TERTIARY, 12., REGULAR));
             self.log_offset = (0., 0.);
             return;
         }
         let inputs = log_header::Inputs {
-            title: "Log",
+            title: if tabs { " " } else { "Log" },
             label: "Copy log",
         };
         let wide = [Some(r.w), None];

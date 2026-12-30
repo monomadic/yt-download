@@ -9,7 +9,7 @@ from pathlib import Path
 
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
-    for name in ["poster.jpg", "video.mp4"]:
+    for name in ["poster.jpg", "video.mp4", "video.mkv"]:
         subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
                         "testsrc2=size=320x180", "-frames:v", "1", root / name], check=True)
     for name, size in [("tall", "180x320"), ("wide", "320x180,setsar=2")]:

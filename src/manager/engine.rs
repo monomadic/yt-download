@@ -8,7 +8,9 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 pub enum Backend {
+    /// Website extraction by yt-dlp. Transport and muxing run in this process.
     YtDlp,
+    /// Portable MKV checkpoint experiment, restricted to local fixtures.
     Native,
 }
 
@@ -34,22 +36,7 @@ pub(super) trait Engine {
                 if self.download(w)? == Archived {
                     return Ok(Archived);
                 }
-                let mut verify = Command::new("ffprobe");
-                verify
-                    .args([
-                        "-v",
-                        "error",
-                        "-show_entries",
-                        "stream=codec_type",
-                        "-of",
-                        "csv=p=0",
-                    ])
-                    .arg(&stage);
-                let streams = w.command(verify, "output verification failed")?;
-                ensure!(
-                    streams.lines().any(|s| matches!(s, "video" | "audio")),
-                    "output lacks media"
-                );
+                container::verify(&stage)?;
             }
             w.db.job(j.id, true, |job| {
                 ensure!(job.state == Running, "stopped");
@@ -95,6 +82,19 @@ pub(super) trait Engine {
             let _ = fs::remove_file(j.work.join(MOVING));
             if j.backend == Backend::Native {
                 let _ = fs::remove_file(j.work.join("partial.mkv"));
+            }
+            if let Ok(entries) = fs::read_dir(&j.work) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    if name.starts_with("source-")
+                        && (name.ends_with(".part")
+                            || name.ends_with(".segments")
+                            || name.ends_with(".validator"))
+                    {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
             }
             let _ = fs::remove_dir(&j.work);
         }
@@ -183,53 +183,51 @@ fn ytdlp() -> Command {
     ]);
     c
 }
-const META: &str = "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration,upload_date,resolution,vcodec,acodec})j";
-/// Source details written as movie tags, besides yt-dlp's standard set. Each field
-/// falls back to empty, which matches nothing, so a missing one leaves no tag.
-const TAGS: [&str; 11] = [
-    "%(webpage_url|)s:(?P<meta_comment>.+)",
-    "%(webpage_url|)s:(?P<meta_purl>.+)",
-    "%(webpage_url|)s:(?P<meta_source_url>.+)",
-    "%(extractor|)s:(?P<meta_yt_dlp_extractor>.+)",
-    "%(id|)s:(?P<meta_yt_dlp_id>.+)",
-    "%(display_id|)s:(?P<meta_yt_dlp_slug>.+)",
-    "%(tags|)l:(?P<meta_keywords>.+)",
-    "%(cast,uploader|)l:(?P<meta_actors>.+)",
-    "%(channel,uploader|)s:(?P<meta_album_artist>.+)",
-    "%(channel,uploader|)s:(?P<meta_album>.+)",
-    "%(upload_date>%Y-%m-%d|)s:(?P<meta_date>.+)",
-];
+// Select explicit streams even on machines with no external merger installed.
+// A private jar receives extraction-time cookies, including browser imports.
+fn extraction(
+    url: &str,
+    format: Option<&str>,
+    browser: Option<&str>,
+) -> Result<(Command, tempfile::NamedTempFile)> {
+    let mut cmd = ytdlp();
+    let jar = match browser {
+        None => archive::cookie_jar()?,
+        Some("configured-jar") => {
+            Some(archive::cookie_jar()?.context("No --cookies file configured in yt-dlp")?)
+        }
+        Some("off") => None,
+        Some(name) => {
+            cmd.arg("--cookies-from-browser").arg(name);
+            None
+        }
+    };
+    let jar = match jar {
+        Some(file) => file,
+        None => {
+            let mut tmp = tempfile::NamedTempFile::new()?;
+            writeln!(tmp, "# Netscape HTTP Cookie File")?;
+            tmp
+        }
+    };
+    cmd.arg("--cookies").arg(jar.path()).args([
+        "-f",
+        format.unwrap_or("bv*+ba/b"),
+        "--no-quiet",
+        "--simulate",
+        "--dump-json",
+        "--",
+        url,
+    ]);
+    Ok((cmd, jar))
+}
 pub(super) fn inspect(
     url: &str,
     artwork: Option<&Path>,
     log: &mut dyn FnMut(LogLine),
 ) -> Result<Inspection> {
-    let mut cmd = ytdlp();
-    let jar = archive::cookie_jar()?;
-    if let Some(file) = &jar {
-        cmd.arg("--cookies").arg(file.path());
-    }
-    if let Some(dir) = artwork {
-        cmd.current_dir(dir).args([
-            "--no-simulate",
-            "--skip-download",
-            "--write-thumbnail",
-            "--output",
-            "cover.%(ext)s",
-        ]);
-    } else {
-        cmd.arg("--simulate");
-    }
+    let (mut cmd, jar) = extraction(url, None, None)?;
     let mut child = cmd
-        .args([
-            "--no-quiet",
-            "--print",
-            META,
-            "--print",
-            "%(formats.:.{format_id,ext,width,height,acodec,vcodec,fps,filesize,filesize_approx,has_drm})j",
-            "--",
-            url,
-        ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -251,11 +249,16 @@ pub(super) fn inspect(
         "{}",
         reason(&errors).unwrap_or("yt-dlp could not read this link.")
     );
-    let mut lines = found.iter();
-    Ok(Inspection {
-        metadata: serde_json::from_str(lines.next().context("missing metadata")?)?,
-        formats: serde_json::from_str(lines.next().context("missing formats")?)?,
-    })
+    let data: Value = serde_json::from_str(found.first().context("missing metadata")?)?;
+    if let Some(dir) = artwork {
+        let _ = transfer::Client::new(&jar)?.artwork(&data, dir);
+    }
+    let mut metadata = metadata::document(&data);
+    let formats = metadata
+        .as_object_mut()
+        .and_then(|o| o.remove("formats"))
+        .unwrap_or(Value::Null);
+    Ok(Inspection { metadata, formats })
 }
 /// The JSON we ask yt-dlp to print, as opposed to its "[site] message" lines.
 fn is_data(line: &str) -> bool {
@@ -336,36 +339,10 @@ impl Engine for Backend {
                     )?;
                     fs::hard_link(output, stage)?;
                 }
-                ensure!(
-                    frontload::check(Path::new(stage))?.ok(),
-                    "native output verification failed"
-                );
             }
             Backend::YtDlp => {
-                // yt-dlp writes back on exit. Keep concurrent jobs off the shared original.
-                // Without an explicit choice, use the jar yt-dlp itself would use.
-                let jar = match j.browser.as_deref() {
-                    None => archive::cookie_jar()?,
-                    Some("configured-jar") => Some(
-                        archive::cookie_jar()?.context("No --cookies file configured in yt-dlp")?,
-                    ),
-                    Some(_) => None,
-                };
-                let base = || {
-                    let mut c = ytdlp();
-                    if let Some(f) = &j.format {
-                        c.arg("-f").arg(f);
-                    }
-                    if let Some(file) = &jar {
-                        c.arg("--cookies").arg(file.path());
-                    } else if let Some(b) = j.browser.as_deref().filter(|b| *b != "off") {
-                        c.arg("--cookies-from-browser").arg(b);
-                    }
-                    c
-                };
                 let archive = archive::configured()?;
-                let mut probe = base();
-                probe.args(["--no-quiet", "--simulate", "--print", META, "--", &j.url]);
+                let (probe, jar) = extraction(&j.url, j.format.as_deref(), j.browser.as_deref())?;
                 let data: Value =
                     serde_json::from_str(w.command(probe, "yt-dlp extraction failed")?.trim())
                         .context("invalid extraction result")?;
@@ -376,6 +353,9 @@ impl Engine for Backend {
                     j.identity.as_ref().is_none_or(|prev| prev == &id),
                     "media identity changed"
                 );
+                let doc = metadata::document(&data);
+                metadata::save(&w.db.directory, j.id, &doc)?;
+                log::note(&w.db.directory, j.id, "Read video metadata");
                 w.db.transaction(true, |jobs| {
                     let at = jobs
                         .iter()
@@ -412,37 +392,29 @@ impl Engine for Backend {
                 {
                     return Ok(Archived);
                 }
-                let mut cmd = base();
-                cmd.arg("--embed-metadata").args([
-                    "--postprocessor-args",
-                    // MP4 header labels ffmpeg would otherwise carry into the MKV.
-                    "Metadata+ffmpeg_o:-metadata major_brand= -metadata minor_version= -metadata compatible_brands=",
-                ]);
-                for tag in TAGS {
-                    cmd.args(["--parse-metadata", tag]);
-                }
-                cmd.current_dir(&j.work).args([
-                    "--no-quiet", "--continue", "--no-overwrites", "--no-simulate",
-                    // Fail rather than publish a movie with a missing segment.
-                    "--concurrent-fragments", "4", "--fragment-retries", "20",
-                    "--abort-on-unavailable-fragments",
-                    "--merge-output-format", "mkv", "--remux-video", "mkv",
-                    "--embed-subs", "--sub-langs", "en.*,-live_chat",
-                    "--output", "movie.%(ext)s", "--newline", "--progress",
-                    "--progress-delta", "0.5", "--progress-template",
-                    "download:PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.speed)s %(progress.eta)s",
-                    "--print", "after_move:%(.{id,extractor_key})j", "--", &j.url,
-                ]);
-                let final_info = w.command(cmd, "yt-dlp download or remux failed")?;
-                let final_data: Value =
-                    serde_json::from_str(final_info.trim()).context("missing yt-dlp completion")?;
-                ensure!(identity(&final_data)? == id, "download identity changed");
+                let client = transfer::Client::new(&jar)?;
+                let paths = transfer::download(&client, &data, w)?;
+                w.running()?;
+                let scratch = tempfile::tempdir_in(&j.work)?;
+                let movie = scratch.path().join("finished.mkv");
+                log::note(&w.db.directory, j.id, "Writing Matroska with Frontload");
+                container::assemble(&paths, &movie, &doc, w)?;
+                transfer::subtitles(&client, &data, &movie, w)?;
+                w.running()?;
+                metadata::write(&movie, &doc)?;
+                fs::rename(movie, j.work.join("movie.mkv"))?;
             }
         }
         Ok(Running)
     }
 }
 impl Worker<'_> {
+    pub(super) fn running(&self) -> Result<()> {
+        self.db.job(self.job.id, false, |j| {
+            ensure!(j.state == Running, "stopped");
+            Ok(())
+        })
+    }
     fn command(&self, mut cmd: Command, error: &'static str) -> Result<String> {
         let id = self.job.id;
         let running = || self.db.job(id, false, |j| Ok(j.state == Running));
@@ -463,28 +435,21 @@ impl Worker<'_> {
             });
         }
         let mut child = cmd.spawn().context(error)?;
-        let (dir, chatty) = (self.db.directory.clone(), cmd.get_program() == "yt-dlp");
+        let dir = self.db.directory.clone();
         let diagnostics = drain(child.stderr.take().unwrap(), {
             let dir = dir.clone();
-            move |line| {
-                if chatty {
-                    log::record(&dir, id, line)
-                }
-            }
+            move |line| log::record(&dir, id, line)
         });
         let stdout = child.stdout.take().unwrap();
-        let (tx, rx) = std::sync::mpsc::channel();
         let reader = thread::spawn(move || -> Result<String> {
             let mut output = String::new();
             for line in BufReader::new(stdout).lines() {
                 let line = line?;
-                if let Some(progress) = line.strip_prefix("PROGRESS ") {
-                    let _ = tx.send(progress.to_owned());
-                } else if chatty && !is_data(&line) {
+                if !is_data(&line) {
                     log::record(&dir, id, &line);
                 } else {
                     ensure!(
-                        output.len() + line.len() < 1024 * 1024,
+                        output.len() + line.len() < 64 * 1024 * 1024,
                         "excessive command output"
                     );
                     output.push_str(&line);
@@ -500,12 +465,6 @@ impl Worker<'_> {
                     return Ok(());
                 }
                 ensure!(running()?, "stopped");
-                if let Some(p) = rx.try_iter().last() {
-                    self.db.job(id, true, |j| {
-                        j.progress = Some(p);
-                        Ok(())
-                    })?;
-                }
                 thread::sleep(Duration::from_millis(150));
             }
         })();

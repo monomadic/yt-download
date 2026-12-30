@@ -51,6 +51,7 @@ pub enum Update {
     Picture(u64, Image),
     Size(u64, u64),
     Log(u64, Vec<LogLine>),
+    Metadata(u64, Option<serde_json::Value>),
     Message(String),
     Folder(PathBuf),
     /// Answers to `Task::Read`, by its number. First the saved download and its site.
@@ -349,12 +350,14 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
     let mut finished = HashSet::new();
     let mut previous = None;
     let mut logs: HashMap<u64, usize> = HashMap::new();
+    let mut metadata_stamp = None;
     let mut trouble = String::new();
     loop {
         match rx.recv_timeout(Duration::from_millis(300)) {
             Ok(task) => {
                 if let Task::Watch(_) = task {
                     logs.clear();
+                    metadata_stamp = None;
                 }
                 if let Err(e) = c.perform(task) {
                     c.send(Update::Message(e.to_string()));
@@ -391,7 +394,7 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
                 }
             }
         }
-        // A removed download's number may be used again.
+        // Release tracking state for removed downloads.
         known.retain(|id| jobs.iter().any(|j| j.id == *id));
         finished.retain(|id| jobs.iter().any(|j| j.id == *id));
         if let Some(id) = c.watched
@@ -399,6 +402,14 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
             && logs.insert(id, log.len()) != Some(log.len())
         {
             c.send(Update::Log(id, log));
+        }
+        if let Some(id) = c.watched
+            && let Ok(stamp) = c.manager.metadata_modified(id)
+            && metadata_stamp != Some((id, stamp))
+            && let Ok(doc) = c.manager.metadata(id)
+        {
+            metadata_stamp = Some((id, stamp));
+            c.send(Update::Metadata(id, doc));
         }
         if previous.as_ref() != Some(&jobs) {
             if c.tx.send(Update::Queue(jobs.clone())).is_err() {

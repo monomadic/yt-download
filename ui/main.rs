@@ -3,6 +3,7 @@ mod clock;
 mod controller;
 mod design;
 mod gpu;
+mod metadata;
 mod preview;
 mod settings;
 #[cfg(test)]
@@ -169,6 +170,8 @@ impl App {
             }
             Hit::Folder => self.send(Task::Folder(self.view.folder.clone())),
             Hit::Browsers => self.view.browsers = true,
+            Hit::Details(log) => self.view.inspector.log = log,
+            Hit::CopyMetadata => self.send(Task::Copy(self.view.inspector.copy())),
             Hit::Copy => self.send(Task::Copy(self.view.log_text())),
             Hit::Control(id, action) => {
                 self.view.browsers = false;
@@ -253,6 +256,11 @@ impl App {
                 }
                 Update::Size(id, n) => {
                     v.sizes.insert(id, n);
+                }
+                Update::Metadata(id, doc) => {
+                    if v.cursor == Some(id) {
+                        v.inspector.load(id, doc)
+                    }
                 }
                 Update::Log(id, log) => v.log = Some((id, log)),
                 Update::Message(m) => v.message = m,
@@ -396,7 +404,7 @@ impl ApplicationHandler for App {
         w.request_redraw();
     }
 }
-/// PATH with the places yt-dlp and ffmpeg are installed. Finder and browsers
+/// PATH with the places yt-dlp is installed. Finder and browsers
 /// start programs without them, and macOS does not always apply the bundle's own.
 fn tool_path(path: &OsStr, home: Option<PathBuf>) -> OsString {
     let had: Vec<PathBuf> = std::env::split_paths(path).collect();
@@ -561,9 +569,8 @@ fn capture(dir: &std::path::Path) -> Result<()> {
         "[youtube] Reading the link",
         "[youtube] Downloading webpage",
         "[youtube] Downloading player details",
-        "[info] Downloading 1 format(s): 137+140",
-        "[info] Downloading subtitles: en",
-        "[download] Destination: movie.f137.mp4",
+        "Read video metadata",
+        "Downloading stream 1 of 2",
     ];
     let mut gpu = Gpu::new(None);
     let mut shot = |view: &mut View, size: [f32; 2], name: &str| {
@@ -593,7 +600,21 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     view.jobs.truncate(6);
     view.picture = Some((6, fixture(1, [1280, 720])));
     view.log = Some((6, log(&start)));
+    view.inspector.load(6,Some(serde_json::json!({
+        "channel":"North Woods Workshop","upload_date":"20260918",
+        "description":"Building a small recording studio from the ground up, from the first timber frame to the acoustic treatment inside.",
+        "tags":["woodworking","studio","acoustics"], "view_count":228710,
+        "title":"Building a tiny studio in the woods","duration":400,
+        "chapters":[{"title":"Laying foundations","start_time":0},{"title":"Framing","start_time":78}],
+        "formats":[{"format_id":"137","resolution":"1920x1080","vcodec":"avc1.640028"}]
+    })));
     shot(&mut view, PREVIEW, "2-downloading");
+    view.inspector.scroll(200.);
+    shot(&mut view, PREVIEW, "17-metadata-scroll");
+    view.inspector.scroll(-200.);
+    view.inspector.log = true;
+    shot(&mut view, PREVIEW, "18-download-log");
+    view.inspector.log = false;
     shot(&mut view, PREVIEW_LEAST, "9-smallest");
     shot(&mut view, [1440., 860.], "11-large");
     view.jobs[0].state = State::Paused;
@@ -604,9 +625,8 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     view.select(4);
     let mut done = start.to_vec();
     done.extend([
-        "[download] Destination: movie.f140.m4a",
-        "[Merger] Merging formats into \"movie.mkv\"",
-        "[Metadata] Adding metadata to \"movie.mkv\"",
+        "Downloading stream 2 of 2",
+        "Writing Matroska with Frontload",
         "Saved in ~/Movies/Downloads",
     ]);
     view.log = Some((4, log(&done)));

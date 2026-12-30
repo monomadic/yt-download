@@ -18,7 +18,7 @@ See [PROPOSAL.md](PROPOSAL.md) for the product and ownership boundaries. Checked
 
 ### Reproduce
 
-Use sibling ../frontload at 09a6a7e or later, Cargo, Python 3, yt-dlp, ffprobe and FFmpeg with libx264. The test binds an ephemeral loopback port, generates 24 seconds of test video and silent AAC, and cleans its temporary directory.
+Use the pinned Frontload Git dependency, Cargo, Python 3, yt-dlp and, for tests only, ffprobe and FFmpeg with libx264. The test binds an ephemeral loopback port, generates 24 seconds of test video and silent AAC, and cleans its temporary directory.
 
 ```sh
 cargo build --locked
@@ -104,7 +104,8 @@ as a reference for recovering when an editor reuses the reserved Void space.
 - [ ] Resolve authorised real URLs, select formats, scope headers and cookies, refresh signed requests and store safe identities only. Validate imported URLs before network access.
 - [ ] Add HTTPS, persistent worker pool, backoff, stalled-range reassignment, adaptive sizing, bandwidth and global memory caps. Handle servers that ignore ranges.
 - [x] Demux independent Matroska inputs and interleave by time. Check per-track overlap on resume.
-- [ ] Implement finite HLS and DASH with initialisation and discontinuity handling. Validate refreshed format URLs.
+- [x] Fetch finite unencrypted HLS and explicit DASH fragments with ordered Rust transfers. Test HLS MPEG-TS and DASH fragmented MP4 on loopback.
+- [ ] Handle discontinuities, changing initialization sections and DASH range fragments. Validate refreshed format URLs.
 - [ ] Test pause, relocation across network volumes, fresh-machine resume and reauthentication. Verify FFmpeg, mpv, VLC, QuickTime where supported and Switchblade. Document reopen behaviour.
 - [ ] Benchmark against a single connection on identical footage and network conditions before tuning.
 
@@ -116,7 +117,9 @@ as a reference for recovering when an editor reuses the reserved Void space.
 - [x] Exercise live range resume, concurrent downloads, a killed runner, archive hits and destination collisions with isolated fixtures in `tests/manager.py`.
 - [ ] Validate public HTTPS sites, authenticated browser sessions, standalone yt-dlp installs, cloud archive failures and concurrent external writers.
 - [ ] Support native paired jobs, independent post-processing retries, and playback metrics.
-- [ ] Build Figleaf queue, inspector, shortcuts and preview. Exercise controls headlessly and inspect fresh offscreen captures.
+- [x] Build Figleaf queue, inspector, shortcuts and preview. Exercise controls headlessly and inspect fresh offscreen captures.
+- [x] Use yt-dlp simulation for extraction, Rust for transfer, pinned Frontload for MKV muxing, tags and checks, and ImageIO and AVFoundation for preview.
+- [x] Display the public extraction metadata during transfer and verify the same JSON document inside the MKV. See `tests/streams.py`.
 - [x] Add Chrome native messaging, profile selection, extension identity checks and duplicate feedback.
 - [ ] Verify a signed-in Chrome download end to end and prepare a Web Store release.
 - [ ] Explore Switchblade availability display and seek priority, Bonbon resume action and progressive MP4.

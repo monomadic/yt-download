@@ -212,3 +212,26 @@ fn scrolled_rows_stay_out_of_the_header_and_footer() {
     view.step(40);
     assert!(!places(&mut view, &mut text, size, Hit::Select(1)).is_empty());
 }
+
+#[test]
+fn metadata_log_and_selection_are_independent() {
+    let (mut v, mut fonts) = view(&[State::Running, State::Done]);
+    v.preview = true;
+    let doc = serde_json::json!({"title":"Title","formats":[{"width":1920}],"description":"a paragraph ".repeat(120)});
+    v.inspector.load(1, Some(doc.clone()));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&v.inspector.copy()).unwrap(),
+        doc
+    );
+    assert!(!places(&mut v, &mut fonts, WIDE, Hit::CopyMetadata).is_empty());
+    v.mouse = (900., 490.);
+    v.scroll(120.);
+    assert_eq!(v.cursor, Some(1));
+    assert!(!places(&mut v, &mut fonts, WIDE, Hit::Details(true)).is_empty());
+    v.inspector.log = true;
+    assert!(places(&mut v, &mut fonts, WIDE, Hit::CopyMetadata).is_empty());
+    assert!(!places(&mut v, &mut fonts, WIDE, Hit::Details(false)).is_empty());
+    v.inspector.log = false;
+    v.select(2);
+    assert!(places(&mut v, &mut fonts, WIDE, Hit::CopyMetadata).is_empty());
+}

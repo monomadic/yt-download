@@ -12,8 +12,13 @@ anyhow = "1"
 blake3 = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-ureq = { version = "2", default-features = false }
-frontload = { path = "../frontload/crates/frontload" }
+ureq = { version = "2", default-features = false, features = ["tls"] }
+m3u8-rs = "6"
+frontload = { git = "https://github.com/monomadic/frontload", rev = "dc9ac4bc26488f2d792eadbd2e1c98843f39ff30" }
+frontload-containers = { git = "https://github.com/monomadic/frontload", rev = "dc9ac4bc26488f2d792eadbd2e1c98843f39ff30", default-features = false, features = ["mpegts"] }
+
+[build-dependencies]
+cc = "1"
 
 [profile.dev]
 debug = 0
