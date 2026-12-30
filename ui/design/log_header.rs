@@ -55,9 +55,8 @@ pub fn draw_selection(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &Inpu
 /// Draw and return the same boxes for hit testing.
 pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 4], figleaf::Error> {
     let boxes = selection_layout(size, inputs, fonts, backend)?;
-    // Resolved binding: fills[0].color: color/surface-window [VariableID:21:4] (mode 21:0) = {"r":0,"g":0,"b":0,"a":1}
     // Log header [32:635]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).fill([0.0, 0.0, 0.0, 1.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).transform(Transform::translation(boxes[0].x, boxes[0].y)));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-secondary [VariableID:21:11] (mode 21:0) = {"r":0.686274528503418,"g":0.6941176652908325,"b":0.7411764860153198,"a":1}
     // Log header / Title [32:636]
     canvas.text(Text::new(inputs.title, Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[1].x, boxes[1].y)));

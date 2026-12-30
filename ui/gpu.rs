@@ -53,6 +53,16 @@ impl Gpu {
         let surface = surface.map(|s| {
             let mut config = s.get_default_config(&adapter, 1, 1).unwrap();
             config.format = format;
+            // Keep the picture's alpha, so the desktop shows through the window.
+            let modes = s.get_capabilities(&adapter).alpha_modes;
+            for mode in [
+                CompositeAlphaMode::PreMultiplied,
+                CompositeAlphaMode::PostMultiplied,
+            ] {
+                if modes.contains(&mode) {
+                    config.alpha_mode = mode;
+                }
+            }
             config.width = 0;
             (s, config)
         });
@@ -79,7 +89,7 @@ impl Gpu {
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
-                        load: LoadOp::Clear(Color::BLACK),
+                        load: LoadOp::Clear(Color::TRANSPARENT),
                         store: StoreOp::Store,
                     },
                 })],
@@ -185,7 +195,12 @@ impl Gpu {
             .copied()
             .collect();
         for p in pixels.as_chunks_mut::<4>().0 {
-            p.swap(0, 2)
+            p.swap(0, 2);
+            // The renderer multiplies colours by alpha. A PNG does not.
+            let alpha = u32::from(p[3].max(1));
+            for v in &mut p[..3] {
+                *v = (u32::from(*v) * 255 / alpha).min(255) as u8
+            }
         }
         let mut png = png::Encoder::new(std::fs::File::create(path).unwrap(), width, height);
         png.set_color(png::ColorType::Rgba);

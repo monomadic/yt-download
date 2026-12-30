@@ -7,7 +7,8 @@ use crate::{
     preview::{self, Draft},
 };
 use figleaf::{
-    Canvas, Clip, Color, Error, Image, ImagePaint, Paint, Rect, Shape, Text, Transform, hex, hexa,
+    Canvas, Clip, Color, Composite, Error, Image, ImagePaint, Paint, Rect, Shape, Text, Transform,
+    hex, hexa,
     paint::{Align, Item},
     text::{Backend, TextTruncation},
 };
@@ -15,7 +16,8 @@ use std::{collections::HashMap, path::PathBuf};
 use yt_download::{Action, Browser, LogLine, Snapshot, State::*};
 
 // The design's colour tokens.
-const WINDOW: u32 = 0x000000;
+/// With opacity: the desktop shows faintly through the window.
+const WINDOW: u32 = 0x000000e0;
 const RAISED: u32 = 0x17171b;
 const CONTROL: u32 = 0x41424b;
 const CONTROL_HOVER: u32 = 0x5a5b67;
@@ -27,12 +29,14 @@ const TERTIARY: u32 = 0x858894;
 const ACCENT: u32 = 0xff6900;
 const ACCENT_HOVER: u32 = 0xff8a3d;
 const DANGER: u32 = 0xff8c84;
+/// With opacity: the strip behind the words on the artwork.
+const SCRIM: u32 = 0x101717d1;
 // Font slots, as `gpu` loads them.
 const REGULAR: usize = 0;
 const SEMIBOLD: usize = 1;
 const MEDIUM: usize = 2;
 /// Height of the header, which doubles as the window's title bar.
-pub const HEADER: f32 = 52.;
+pub const HEADER: f32 = 51.;
 const FOOTER: f32 = 44.;
 const NOTICE: f32 = 40.;
 const SECTION: f32 = 30.;
@@ -359,11 +363,11 @@ fn label(r: Rect, s: &str, color: u32, size: f32, font: usize) -> Text {
 }
 /// Fill a progress bar the design drew. Its own fill stands at the design's value.
 fn progress(c: &mut Canvas, track: Rect, done: f32, paused: bool) {
-    let radius = track.h / 2.;
+    let radius = 3.;
     c.shape(Shape::rect(track).radius(radius).fill(hex(TRACK)));
     if done > 0. {
         let fill = Rect {
-            w: (track.w * done).max(track.h),
+            w: (track.w * done).max(radius * 2.),
             ..track
         };
         let color = if paused { SECONDARY } else { ACCENT };
@@ -517,7 +521,8 @@ impl View {
     pub fn draw(&mut self, w: f32, h: f32, text: &mut dyn Backend) -> Canvas {
         self.hits.clear();
         let mut c = Canvas::new();
-        block(&mut c, Rect::new(0., 0., w, h), WINDOW);
+        // The only thing behind everything else, so nothing may paint it twice.
+        c.shape(Shape::rect(Rect::new(0., 0., w, h)).fill(hexa(WINDOW)));
         self.header(&mut c, w);
         let notice = if self.message.is_empty() { 0. } else { NOTICE };
         let (top, bottom) = (HEADER + 1., h - FOOTER - notice);
@@ -546,7 +551,7 @@ impl View {
     }
     fn header(&mut self, c: &mut Canvas, w: f32) {
         // The window's close, minimise and zoom buttons sit left of the title.
-        let r = Rect::new(104., 16., 200., 20.);
+        let r = Rect::new(104., 15.5, 200., 20.);
         c.text(label(r, "Downloads", PRIMARY, 15., SEMIBOLD));
         let total: f64 = self
             .jobs
@@ -555,11 +560,11 @@ impl View {
             .filter_map(|j| j.progress?.bytes_per_second)
             .sum();
         if total > 0. {
-            let r = Rect::new(w - 264., 17., 200., 18.);
-            let t = label(r, &speed(total), SECONDARY, 13., REGULAR);
+            let r = Rect::new(w - 264., 16.5, 200., 18.);
+            let t = label(r, &speed(total), SECONDARY, 13., MEDIUM);
             c.text(t.align(Align::End, Align::Start));
         }
-        let at = [w - 48., 14.];
+        let at = [w - 48., 13.5];
         let r = Rect::new(at[0], at[1], 28., 24.);
         let mut piece = Canvas::new();
         let hover = self.contains(r);
@@ -576,18 +581,20 @@ impl View {
                 toggle_off::draw_with_layout(c, None)
             });
         }
-        c.append_at(piece, [0., 0.]);
         // The preview stays open while a link is being added.
         if self.adding.is_some() || (self.jobs.is_empty() && !self.preview) {
-            c.shape(Shape::rect(r.inflate(1.)).fill(hexa(0x00000099)));
+            c.composite(Composite::new(piece).opacity(0.4));
         } else {
+            c.append_at(piece, [0., 0.]);
             self.target(r, Hit::Toggle);
         }
-        block(c, Rect::new(0., HEADER, w, 1.), LINE);
+        // The queue on its own runs straight on from the header.
+        if self.preview || self.adding.is_some() || self.jobs.is_empty() {
+            block(c, Rect::new(0., HEADER, w, 1.), LINE);
+        }
     }
     fn footer(&mut self, c: &mut Canvas, w: f32, h: f32, text: &mut dyn Backend) {
         let top = h - FOOTER;
-        block(c, Rect::new(0., top, w, FOOTER), WINDOW);
         block(c, Rect::new(0., top, w, 1.), LINE);
         let mut commands: Vec<(&str, &str, Hit)> = vec![];
         if let Some(a) = &self.adding {
@@ -877,7 +884,7 @@ impl View {
                 title: &title,
                 status: &status,
             };
-            let boxes = put(c, place(32.), &[], |c| {
+            let boxes = put(c, place(36.), &[], |c| {
                 row_progress::draw_with_layout(c, size, &inputs, [MEDIUM], text)
             });
             let track = boxes[row_progress::node::PROGRESS];
@@ -936,10 +943,10 @@ impl View {
             let shape = Shape::rect(art);
             c.shape(shape.paint(Paint::Image(ImagePaint::new(img.clone()))));
         } else {
-            block(c, art, RAISED);
+            block(c, art, CONTROL);
         }
         let shade = Rect::new(r.x, r.y + h - 57., r.w, 57.);
-        c.shape(Shape::rect(shade).fill(hexa(0x000000b8)));
+        c.shape(Shape::rect(shade).fill(hexa(SCRIM)));
         let line = Rect::new(r.x + 20., r.y + h - 51., r.w - 40., 22.);
         c.text(label(line, title, PRIMARY, 17., SEMIBOLD));
         let line = Rect::new(r.x + 20., r.y + h - 26., r.w - 40., 16.);

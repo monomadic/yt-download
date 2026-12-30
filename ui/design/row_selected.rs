@@ -28,8 +28,7 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<[
     let boxes = selection_layout(size)?;
     // Resolved binding: node.itemSpacing, node.paddingLeft, node.paddingRight: space/space-12 [VariableID:21:21] (mode 21:0) = 12
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-row [VariableID:21:27] (mode 21:0) = 10
-    // Resolved binding: strokes[0].color: color/selection [VariableID:21:18] (mode 21:0) = {"r":1,"g":1,"b":1,"a":1}
     // State=Downloading, Highlight=Selected [22:47]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([10.0, 10.0, 10.0, 10.0]).strokes([2.0, 2.0, 2.0, 2.0], [1.0, 1.0, 1.0, 1.0], StrokeAlign::Inside).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([10.0, 10.0, 10.0, 10.0]).strokes([2.0, 2.0, 2.0, 2.0], [0.0, 0.7647059, 0.8156863, 1.0], StrokeAlign::Inside).transform(Transform::translation(boxes[0].x, boxes[0].y)));
     Ok(boxes)
 }

@@ -32,7 +32,7 @@ pub mod node {
 // Each root axis: None uses authored/hug sizing; Some(value) supplies its size, clamped to min/max.
 pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 6], figleaf::Error> {
     // Body [22:52]
-    let mut tree = Tree::new(Node::column().size([543.0, 32.0]).width(Sizing::Fill).height(Sizing::Hug).gap(8.0));
+    let mut tree = Tree::new(Node::column().size([543.0, 36.0]).width(Sizing::Fill).height(Sizing::Hug).gap(8.0));
     let node_0 = tree.root();
     // Body / Title line [22:53]
     let node_1 = tree.add(node_0, Node::row().size([543.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug).gap(16.0).align(LayoutAlign::Min, LayoutAlign::Center));
@@ -41,9 +41,9 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     // Body / Title line / Status [22:55]
     let node_3 = tree.add(node_1, Node::fixed([41.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
     // Body / Progress [22:56]
-    let node_4 = tree.add(node_0, Node::fixed([543.0, 6.0]).width(Sizing::Fill));
+    let node_4 = tree.add(node_0, Node::fixed([543.0, 10.0]).width(Sizing::Fill));
     // Body / Progress / Fill [I22:56;22:26]
-    let node_5 = tree.add(node_4, Node::fixed([369.24002, 6.0]).absolute([0.0, 0.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Stretch));
+    let node_5 = tree.add(node_4, Node::fixed([369.24002, 10.0]).absolute([0.0, 0.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Stretch));
     let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 486.0, 18.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
     let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.status).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 41.0, 18.0)).wrap();
     let solved = tree.solve_measured(size, |node, width| {

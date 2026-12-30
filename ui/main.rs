@@ -239,6 +239,7 @@ impl ApplicationHandler for App {
                     .with_title_hidden(true)
                     .with_titlebar_transparent(true)
                     .with_fullsize_content_view(true)
+                    .with_transparent(true)
                     .with_inner_size(logical(QUEUE))
                     .with_min_inner_size(logical(QUEUE_LEAST)),
             )
