@@ -143,6 +143,15 @@ impl App {
                     && let (Some(id), Some(draft)) = (a.id, a.draft.clone())
                 {
                     let (choice, folder) = (a.choice, self.view.folder.clone());
+                    if a.always
+                        && let Some(option) = draft.options.get(choice)
+                    {
+                        self.preferences.set(Settings {
+                            best_quality: false,
+                            quality: Some(option.quality().into()),
+                            ..self.preferences.settings()
+                        });
+                    }
                     self.view.last_format = draft.options.get(choice).map(|o| o.label.clone());
                     self.send(Task::Settle(Settle {
                         id,
@@ -151,6 +160,11 @@ impl App {
                         remember: true,
                     }));
                     self.finish_adding();
+                }
+            }
+            Hit::Always => {
+                if let Some(a) = &mut self.view.adding {
+                    a.always = !a.always;
                 }
             }
             Hit::Folder => self.send(Task::Folder(self.view.folder.clone())),
@@ -170,10 +184,11 @@ impl App {
     }
     /// The format used when none is chosen. The best is listed first.
     fn first_choice(&self, draft: &preview::Draft) -> usize {
-        if self.preferences.settings().best_quality {
-            0
-        } else {
-            draft.preferred(self.view.last_format.as_deref())
+        let settings = self.preferences.settings();
+        match settings.quality {
+            _ if settings.best_quality => 0,
+            Some(quality) => draft.closest(&quality),
+            None => draft.preferred(self.view.last_format.as_deref()),
         }
     }
     fn finish_adding(&mut self) {
@@ -256,14 +271,14 @@ impl App {
                     }
                 }
                 Update::Read(n, Ok(draft)) if n == self.reading => {
-                    let best = self.preferences.settings().best_quality;
+                    let decided = self.preferences.settings().decided();
                     let choice = self.first_choice(&draft);
                     let v = &mut self.view;
                     if let Some(a) = &mut v.adding {
                         a.choice = choice;
                         a.draft = Some(*draft);
                         // A folder that is gone has to be chosen again.
-                        if best && v.folder.is_dir() {
+                        if decided && v.folder.is_dir() {
                             self.action(Hit::Download);
                         }
                     }
@@ -630,6 +645,9 @@ fn capture(dir: &std::path::Path) -> Result<()> {
         a.draft = Some(draft);
     }
     shot(&mut view, PREVIEW, "7-ready");
+    if let Some(a) = &mut view.adding {
+        a.always = true;
+    }
     shot(&mut view, PREVIEW_LEAST, "14-ready-smallest");
     if let Some(Adding { draft: Some(d), .. }) = &mut view.adding {
         d.picture = Some(fixture(4, [406, 720]));
@@ -637,10 +655,20 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     shot(&mut view, PREVIEW, "17-ready-tall");
     let (tx, tasks) = mpsc::channel();
     let preferences = Preferences::new(Settings::default(), tx);
+    let some = Settings {
+        quality: Some("1080p".into()),
+        ..Settings::default()
+    };
+    preferences.set(some);
     std::fs::write(dir.join("18-settings.png"), preferences.capture())?;
-    // Each checkbox was clicked once.
+    // Each checkbox was clicked once, and the first turned the second off.
     let clicked = preferences.settings();
-    anyhow::ensure!(clicked.best_quality && !clicked.start && tasks.try_iter().count() == 2);
+    anyhow::ensure!(
+        clicked.best_quality
+            && clicked.quality.is_none()
+            && !clicked.start
+            && tasks.try_iter().count() == 3
+    );
     Ok(())
 }
 

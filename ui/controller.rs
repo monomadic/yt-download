@@ -107,9 +107,13 @@ fn hold(manager: &Manager, folder: &Path) -> Result<(u64, String)> {
     Ok((manager.hold(&url, &folder)?, url))
 }
 /// The format to use when nobody chose one, before the formats are known: no
-/// larger than the one used last time.
-fn default_format(settings: Settings, last: Option<&str>) -> Option<String> {
-    let size = last.filter(|_| !settings.best_quality)?.split(' ').next()?;
+/// larger than the one always wanted, or else the one used last time.
+pub fn default_format(settings: &Settings, last: Option<&str>) -> Option<String> {
+    let wanted = settings.quality.as_deref().or(last);
+    let size = wanted
+        .filter(|_| !settings.best_quality)?
+        .split(' ')
+        .next()?;
     if size == "Audio" {
         return Some("ba/b".into());
     }
@@ -124,7 +128,7 @@ fn settle(manager: &Manager, s: &Settle) -> Result<()> {
         .and_then(|(d, i)| Some((d, d.options.get(*i)?)));
     let format = match choice {
         Some((_, option)) => option.selector.clone(),
-        None => default_format(settings, Last::load(manager).format.as_deref()),
+        None => default_format(&settings, Last::load(manager).format.as_deref()),
     };
     let title = choice.map(|(d, _)| d.title.as_str());
     let go = |folder| manager.settle(s.id, format.clone(), title, folder, settings.start);
@@ -486,14 +490,20 @@ fn defaults_follow_the_last_format() {
     let ask = Settings::default();
     let best = Settings {
         best_quality: true,
-        ..ask
+        ..Settings::default()
     };
-    let limit = default_format(ask, Some("720p H.264")).unwrap();
+    let always = Settings {
+        quality: Some("1080p".into()),
+        ..Settings::default()
+    };
+    let limit = default_format(&always, Some("720p H.264")).unwrap();
+    assert!(limit.starts_with("bv*[height<=1080]+ba/"), "{limit}");
+    let limit = default_format(&ask, Some("720p H.264")).unwrap();
     assert!(limit.starts_with("bv*[height<=720]+ba/"), "{limit}");
-    assert_eq!(default_format(ask, Some("Audio only")).unwrap(), "ba/b");
-    assert_eq!(default_format(ask, Some("Original")), None);
-    assert_eq!(default_format(ask, None), None);
-    assert_eq!(default_format(best, Some("720p H.264")), None);
+    assert_eq!(default_format(&ask, Some("Audio only")).unwrap(), "ba/b");
+    assert_eq!(default_format(&ask, Some("Original")), None);
+    assert_eq!(default_format(&ask, None), None);
+    assert_eq!(default_format(&best, Some("720p H.264")), None);
 }
 #[test]
 fn closing_the_app_while_choosing_keeps_the_link() {

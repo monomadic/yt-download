@@ -146,7 +146,7 @@ hides the preview and leaves the queue alone.
 |---|---|
 | Up, Down or K, J | Select a download, or a format while adding a link |
 | Return | Pause, Resume, Retry, Download again or Open |
-| Space | Show or hide the preview |
+| Space | Show or hide the preview, or tick **Always choose this quality** while adding a link |
 | L, H | Show the preview, or hide it to go back to the queue |
 | Escape | While adding a link, download it with the defaults |
 | Delete | Cancel an unfinished download, remove any other from the list |
@@ -159,8 +159,8 @@ A link's formats are listed by resolution, best first, then audio only.
 Video is paired with the best audio. The app remembers the last format and
 folder. A pasted link is saved in the queue before anything else happens, and only you
 can remove it. If you back out of the choice, close the app, paste another link
-or the link cannot be read yet, it downloads with the defaults: the size used
-last time, or the best with that setting on. A folder that is gone is replaced
+or the link cannot be read yet, it downloads with the defaults: the quality
+you always choose, the best with that setting on, or else the size used last time. A folder that is gone is replaced
 by the last one that worked, or Downloads. Cancelling keeps partial data, so trying again can continue from it.
 Removing deletes the download's partial data, log and artwork, but never the
 saved movie.
@@ -169,11 +169,15 @@ Finished, cancelled and already saved downloads share the Finished list, each
 with its status. **Clear** above it removes them all in the same way, which
 includes the partial data of cancelled ones.
 
-**Settings**, in the yt-download menu, has two checkboxes:
+**Settings**, in the yt-download menu, has three checkboxes:
 
 - **Automatically select highest quality** (off at first) adds a link in its best
   format as soon as it has been read, saved in the last folder used. Otherwise
   the app offers the formats, with the one used last time chosen.
+- **Always choose** one quality is turned on by ticking **Always choose this
+  quality** while adding a link. Later links, and those sent from the browser,
+  then use it without asking. A video without it gets the next one down, or the
+  smallest above it if there is none. Untick it here to be asked again.
 - **Automatically start new downloads** (on at first) starts what you add here or
   send from the browser. Otherwise it is added paused, until you press Return.
 

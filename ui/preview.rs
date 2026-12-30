@@ -25,6 +25,15 @@ pub struct Draft {
     pub thumbnail: Option<Image>,
     pub picture: Option<Image>,
 }
+impl Choice {
+    /// The part of the label that other videos share: "1080p" of "1080p H.264".
+    pub fn quality(&self) -> &str {
+        match self.label.split(' ').next() {
+            Some(size) if size.ends_with('p') => size,
+            _ => &self.label,
+        }
+    }
+}
 /// A codec's usual name, from yt-dlp's identifier.
 pub fn codec(id: &str) -> &str {
     match id.split('.').next().unwrap_or("") {
@@ -133,6 +142,24 @@ impl Draft {
                 .position(|o| size(&o.label) == size(last))
         })
         .unwrap_or(0)
+    }
+    /// The choice of this quality, or else the closest: the next one down, then
+    /// the next one up.
+    pub fn closest(&self, quality: &str) -> usize {
+        let height = |label: &str| -> Option<u32> {
+            label.split(' ').next()?.strip_suffix('p')?.parse().ok()
+        };
+        let Some(want) = height(quality) else {
+            return self.preferred(Some(quality));
+        };
+        let known = || {
+            let all = self.options.iter().enumerate();
+            all.filter_map(|(i, o)| Some((height(&o.label)?, i)))
+        };
+        let below = known().filter(|(h, _)| *h <= want).max_by_key(|(h, _)| *h);
+        below
+            .or_else(|| known().min_by_key(|(h, _)| *h))
+            .map_or(0, |(_, i)| i)
     }
     pub fn read(url: String, log: &mut dyn FnMut(LogLine)) -> Result<Self> {
         let dir = tempfile::tempdir()?;
@@ -296,6 +323,8 @@ fn format_choices() {
     assert_eq!(draft.preferred(Some("720p VP9")), 1);
     assert_eq!(draft.preferred(Some("Audio only")), 2);
     assert_eq!(draft.preferred(Some("480p H.264")), 0);
+    let closest = ["1080p", "1440p", "900p", "480p", "Audio only", "Original"];
+    assert_eq!(closest.map(|q| draft.closest(q)), [0, 0, 1, 1, 2, 0]);
     let none = Inspection {
         metadata: Value::Null,
         formats: Value::Null,

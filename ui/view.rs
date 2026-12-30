@@ -9,7 +9,7 @@ use crate::{
 use figleaf::{
     Canvas, Clip, Color, Composite, Error, Image, ImagePaint, ImageScaleMode, Paint, Rect, Shape,
     Text, Transform, hex, hexa,
-    paint::{Align, Item},
+    paint::{Align, Item, StrokeAlign},
     text::{Backend, TextTruncation},
 };
 use std::{collections::HashMap, path::PathBuf};
@@ -28,6 +28,7 @@ const SECONDARY: u32 = 0xafb1bd;
 const TERTIARY: u32 = 0x858894;
 const ACCENT: u32 = 0xff6900;
 const ACCENT_HOVER: u32 = 0xff8a3d;
+const ON_ACCENT: u32 = 0x1a0a00;
 const DANGER: u32 = 0xff8c84;
 /// With opacity: the strip behind the words on the artwork.
 const SCRIM: u32 = 0x101717d1;
@@ -60,6 +61,8 @@ pub enum Hit {
     /// Cancel the link being added. It stays in the list.
     Discard,
     Choose(usize),
+    /// Whether to use the chosen quality for every link from now on.
+    Always,
     Folder,
     Download,
     Control(u64, Action),
@@ -86,6 +89,7 @@ pub struct Adding {
     pub log: Vec<LogLine>,
     pub draft: Option<Draft>,
     pub choice: usize,
+    pub always: bool,
     first: usize,
 }
 impl Adding {
@@ -467,7 +471,10 @@ impl View {
     }
     pub fn space(&self) -> Option<Hit> {
         let some = !self.jobs.is_empty() || self.preview;
-        (self.adding.is_none() && some).then_some(Hit::Toggle)
+        if let Some(a) = &self.adding {
+            return a.draft.as_ref().map(|_| Hit::Always);
+        }
+        some.then_some(Hit::Toggle)
     }
     /// Open the preview of the selected download. Never closes it.
     pub fn show_preview(&self) -> Option<Hit> {
@@ -1247,6 +1254,25 @@ impl View {
         }
     }
     /// The preview while a link is being added.
+    /// The checkbox under the formats, in line with their marks. The design has
+    /// none, so it borrows their colours.
+    fn always(&mut self, c: &mut Canvas, [x, y]: [f32; 2], on: bool) {
+        let hover = self.target(Rect::new(x, y, 220., ALWAYS), Hit::Always);
+        let mark = Shape::rect(Rect::new(x + 12., y + 8., 14., 14.)).radius(4.);
+        if on {
+            c.shape(mark.fill(hex(ACCENT)));
+            for (from, to) in [([3.6, 7.3], [6., 9.8]), ([6., 9.8], [10.5, 4.4])] {
+                let at = |p: [f32; 2]| [x + 12. + p[0], y + 8. + p[1]];
+                c.shape(Shape::line(at(from), at(to), 1.7).fill(hex(ON_ACCENT)));
+            }
+        } else {
+            let line = if hover { SECONDARY } else { TRACK };
+            c.shape(mark.stroke(1.5, hex(line), StrokeAlign::Inside));
+        }
+        let color = if on || hover { PRIMARY } else { SECONDARY };
+        let r = Rect::new(x + 38., y + 6., 220., 18.);
+        c.text(label(r, "Always choose this quality", color, 13., REGULAR));
+    }
     fn add(&mut self, c: &mut Canvas, r: Rect, mut a: Adding, text: &mut dyn Backend) -> Adding {
         let site = a.host.strip_prefix("www.").unwrap_or(&a.host).to_owned();
         let Some(draft) = a.draft.clone() else {
@@ -1273,7 +1299,7 @@ impl View {
         c.text(label(line, "Format", SECONDARY, 11., MEDIUM));
         let top = body.y + 22.;
         let count = draft.options.len();
-        let room = ((body.y + body.h - 42. - top) / CHOICE) as usize;
+        let room = ((body.y + body.h - 42. - ALWAYS - top) / CHOICE) as usize;
         let rows = room.clamp(1, count);
         a.choice = a.choice.min(count - 1);
         a.first = a.first.min(count - rows);
@@ -1325,7 +1351,9 @@ impl View {
             label: "Download",
             label_2: "Use defaults",
         };
-        let y = top + rows as f32 * CHOICE + 16.;
+        let y = top + rows as f32 * CHOICE + 8.;
+        self.always(c, [body.x, y], a.always);
+        let y = y + ALWAYS + 8.;
         let fonts = [REGULAR, MEDIUM];
         let boxes = save_row::selection_layout(size, &inputs, fonts, text)
             .expect("the design's own layout solves")
@@ -1345,6 +1373,8 @@ impl View {
         a
     }
 }
+/// Height of the checkbox under the formats.
+const ALWAYS: f32 = 30.;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Accent,
