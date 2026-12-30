@@ -2793,6 +2793,7 @@ dependencies = [
  "figleaf",
  "frontload",
  "libc",
+ "objc2-app-kit",
  "png",
  "pollster",
  "serde",

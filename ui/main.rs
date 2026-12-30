@@ -2,6 +2,7 @@ mod browser;
 mod preview;
 use preview::Draft;
 mod gpu;
+mod titlebar;
 mod view;
 use anyhow::{Result, ensure};
 use gpu::Gpu;
@@ -273,6 +274,7 @@ impl ApplicationHandler for App {
             )
             .unwrap(),
         );
+        titlebar::centre_buttons(&w, view::HEADER);
         self.gpu = Some(Gpu::new(Some(w.clone())));
         self.window = Some(w)
     }
@@ -347,7 +349,8 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 self.key(&event)
             }
-            WindowEvent::Resized(_) => {}
+            // AppKit puts the buttons back when it lays the title bar out.
+            WindowEvent::Resized(_) => titlebar::centre_buttons(&w, view::HEADER),
             _ => return,
         }
         w.request_redraw();

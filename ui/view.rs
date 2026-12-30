@@ -436,7 +436,7 @@ impl View {
         let x = art.x + art.w + 11.;
         let end = r.x + r.w - 14.;
         let y = r.y + 14.5;
-        let mut side = 196.;
+        let side;
         if hover {
             // Pointer controls stand in for the status while the row is hovered.
             let mut x = end;
@@ -475,6 +475,7 @@ impl View {
             {
                 text = format!("{done}   {text}");
             }
+            side = text.chars().count() as f32 * 7.6 + 8.;
             let r = Rect::new(end - side, y, side, 20.);
             label(c, r, &text, color, 13., SEMIBOLD, Align::End);
         }
