@@ -42,7 +42,14 @@ impl Gpu {
                 bytes: &bytes,
                 axes: &[Axis {
                     tag: *b"wght",
-                    value: 620.,
+                    value: 590.,
+                }],
+            }),
+            Some(FontSource {
+                bytes: &bytes,
+                axes: &[Axis {
+                    tag: *b"wght",
+                    value: 510.,
                 }],
             }),
         ])
@@ -104,9 +111,9 @@ impl Gpu {
         );
         self.queue.present(frame);
     }
-    pub fn capture(&mut self, c: &Canvas, path: &std::path::Path) {
-        let width = 896;
-        let height = 560;
+    pub fn capture(&mut self, c: &Canvas, size: [f32; 2], path: &std::path::Path) {
+        let scale = 2.;
+        let [width, height] = size.map(|v| (v * scale) as u32);
         let extent = Extent3d {
             width,
             height,
@@ -122,8 +129,12 @@ impl Gpu {
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        self.paint(c, [width, height], 1., &texture);
-        assert!(self.renderer.problems().is_empty());
+        self.paint(c, [width, height], scale, &texture);
+        assert!(
+            self.renderer.problems().is_empty(),
+            "{:?}",
+            self.renderer.problems()
+        );
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let stride = (width * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&BufferDescriptor {
@@ -164,7 +175,11 @@ impl Gpu {
             .unwrap()
             .unwrap();
         let mapped = readback.slice(..).get_mapped_range().unwrap();
-        let mut pixels = mapped.to_vec();
+        let mut pixels: Vec<u8> = mapped
+            .chunks(stride as usize)
+            .flat_map(|row| &row[..width as usize * 4])
+            .copied()
+            .collect();
         for p in pixels.as_chunks_mut::<4>().0 {
             p.swap(0, 2)
         }

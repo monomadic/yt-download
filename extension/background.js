@@ -41,7 +41,7 @@ async function send(url, title, tabId) {
   try {
     return await chrome.runtime.sendNativeMessage(host, {url, title, profile});
   } catch {
-    return {status:'error', message:'Run Set up browser in yt-download, then try again.'};
+    return {status:'error', message:'Choose Browser in yt-download, then try again.'};
   }
 }
 

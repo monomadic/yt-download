@@ -132,17 +132,23 @@ test needs an importable yt_dlp in the helper environment.
 
 On macOS with the sibling `../figleaf` checkout, run
 `cargo run --features ui --bin yt-download-ui`. The window shares the CLI
-queue. Use Run queue to start existing jobs. Paste URL (Command-V) reads
+queue. Run (Command-R) starts existing jobs. Paste URL (Command-V) reads
 one link and inspects its formats in the background. Choose Best available
 or a specific stream, then choose an MKV destination. Video-only streams
 are paired with the best audio when available. The queue starts with two workers.
 
-Click a row to inspect its source host, format, progress, destination and
-errors. Escape returns to the queue. New UI jobs cache available thumbnails
+The up and down arrows move the highlight. Return runs the highlighted
+download's main action: Pause, Resume, Retry, Get again or Reveal. Delete
+cancels it. Space shows its source host, format, progress, destination and
+errors, and Space or Escape returns to the queue. The commands along the
+bottom can also be clicked. Click a row to highlight it, click it again for
+details, or point at it for its buttons.
+
+The look follows the Figma design named in `ui/view.rs`. New UI jobs cache available thumbnails
 under the queue profile’s artwork directory. Older jobs and links without
 artwork show a placeholder. Run `python3 -B tests/preview.py` to test
 poster extraction, caching and missing artwork on loopback.
-The × control cancels a transfer while retaining partial data. On hold
+Cancelling a transfer (Delete or ×) stops it while retaining partial data. On hold
 includes paused, cancelled, failed and previously archived items.
 
 For synthetic offscreen empty, populated, filtered, format and inspector views, use
@@ -151,7 +157,7 @@ This mode skips the event loop, clipboard and real queue.
 
 ## Chrome and Brave on macOS
 
-1. Click **Set up browser** in the Figleaf client. It installs a private copy
+1. Click **Browser** (Command-B) in the Figleaf client. It installs a private copy
    of the helper and extension under `~/Library/Application Support/yt-download`,
    registers the native host for Chrome and Brave, and opens the extension
    folder. The CLI equivalent is `target/debug/yt-download-ui --setup-browser`.
@@ -184,7 +190,7 @@ framing and queue submission in a temporary home with downloads locked.
 Run `cargo bundle --install` from this checkout with Xcode command line
 tools and librsvg (`rsvg-convert`) installed. This builds a locally signed
 release in `/Applications/yt-download.app`. Run `cargo bundle` without
-flags to build only. Use Set up browser again after each upgrade to update
+flags to build only. Use Browser again after each upgrade to update
 the standalone native helper.
 
 ### Cookie Jar

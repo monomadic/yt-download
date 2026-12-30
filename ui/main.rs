@@ -17,9 +17,13 @@ use winit::{
     dpi::LogicalSize,
     event::*,
     event_loop::*,
+    platform::macos::WindowAttributesExtMacOS,
     window::{Window, WindowId},
 };
 use yt_download::{Action, Download, Manager, Snapshot, State};
+
+/// The window's opening size: the design's 680-point width and five rows.
+const SIZE: [f32; 2] = [680., 416.];
 
 fn enqueue(manager: &Manager, draft: &Draft, index: usize) -> Result<bool> {
     let output=Command::new("osascript").args(["-e",r#"POSIX path of (choose file name with prompt "Save download as" default name "Video.mkv" default location (path to downloads folder))"#]).output()?;
@@ -194,19 +198,48 @@ struct App {
     pressed: Option<Hit>,
 }
 impl App {
+    fn key(&mut self, event: &KeyEvent) {
+        use winit::keyboard::{Key, NamedKey::*};
+        let hit = if self.cmd {
+            if event.repeat {
+                return;
+            }
+            match event.logical_key.to_text() {
+                Some("v") => Some(Hit::Paste),
+                Some("b") => Some(Hit::Setup),
+                Some("r") => Some(Hit::Run),
+                _ => None,
+            }
+        } else {
+            match event.logical_key {
+                Key::Named(ArrowUp) => return self.view.step(-1),
+                Key::Named(ArrowDown) => return self.view.step(1),
+                _ if event.repeat => None,
+                Key::Named(Escape) => Some(Hit::Close),
+                Key::Named(Enter) => self.view.enter(),
+                Key::Named(Space) => self.view.space(),
+                Key::Named(Backspace) => self.view.delete(),
+                _ => None,
+            }
+        };
+        if let Some(hit) = hit {
+            self.action(hit)
+        }
+    }
     fn action(&mut self, h: Hit) {
         match h {
+            Hit::Select(id) => {
+                self.view.cursor = Some(id);
+                return;
+            }
             Hit::Inspect(id) => {
+                self.view.cursor = Some(id);
                 self.view.selected = Some(id);
                 return;
             }
             Hit::Close => {
                 self.view.selected = None;
                 self.view.draft = None;
-            }
-            Hit::Page(n) => {
-                self.view.page = n;
-                return;
             }
             Hit::Paste if self.view.draft.is_some() => return,
             _ => {}
@@ -232,8 +265,11 @@ impl ApplicationHandler for App {
             el.create_window(
                 Window::default_attributes()
                     .with_title("yt-download")
-                    .with_inner_size(LogicalSize::new(896, 560))
-                    .with_min_inner_size(LogicalSize::new(680, 460)),
+                    .with_title_hidden(true)
+                    .with_titlebar_transparent(true)
+                    .with_fullsize_content_view(true)
+                    .with_inner_size(LogicalSize::new(SIZE[0], SIZE[1]))
+                    .with_min_inner_size(LogicalSize::new(640, 360)),
             )
             .unwrap(),
         );
@@ -246,7 +282,7 @@ impl ApplicationHandler for App {
                 Update::Draft(d) => {
                     self.view.draft = Some(d);
                     self.view.selected = None;
-                    self.view.page = 0;
+                    self.view.choice = 0;
                 }
                 Update::Close => self.view.draft = None,
                 Update::Cover(id, img) => {
@@ -290,6 +326,9 @@ impl ApplicationHandler for App {
             } => {
                 if state.is_pressed() {
                     self.pressed = self.view.hit();
+                    if self.pressed.is_none() && self.view.mouse.1 < view::HEADER {
+                        let _ = w.drag_window();
+                    }
                 } else if let Some(hit) = self.pressed.take()
                     && self.view.hit() == Some(hit)
                 {
@@ -305,19 +344,8 @@ impl ApplicationHandler for App {
                 self.wheel = self.wheel.fract();
             }
             WindowEvent::ModifiersChanged(m) => self.cmd = m.state().super_key(),
-            WindowEvent::KeyboardInput { event, .. }
-                if self.cmd
-                    && event.state.is_pressed()
-                    && !event.repeat
-                    && event.logical_key.to_text() == Some("v") =>
-            {
-                self.action(Hit::Paste)
-            }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed()
-                    && event.logical_key == winit::keyboard::NamedKey::Escape =>
-            {
-                self.action(Hit::Close)
+            WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
+                self.key(&event)
             }
             WindowEvent::Resized(_) => {}
             _ => return,
@@ -364,7 +392,7 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut gpu = Gpu::new(None);
     let mut view = View::default();
-    gpu.capture(&view.draw(896., 560.), &dir.join("empty.png"));
+    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("empty.png"));
     for (i, (name, state)) in [
         ("Night trains across Norway", Running),
         ("Colour grading workshop", Paused),
@@ -397,15 +425,28 @@ fn capture(dir: &std::path::Path) -> Result<()> {
             }),
         });
     }
-    gpu.capture(&view.draw(896., 560.), &dir.join("queue.png"));
-    view.mouse = (780., 150.);
+    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("queue.png"));
+    view.mouse = (600., 80.);
+    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("hover.png"));
     assert_eq!(view.hit(), Some(Hit::Control(0, Action::Pause)));
+    view.mouse = (0., 0.);
+    view.message = "Reading formats…".into();
+    gpu.capture(
+        &view.draw(640., 360.),
+        [640., 360.],
+        &dir.join("narrow.png"),
+    );
+    view.message.clear();
     view.filter = 2;
-    gpu.capture(&view.draw(896., 560.), &dir.join("held.png"));
+    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("held.png"));
     view.selected = Some(3);
-    gpu.capture(&view.draw(896., 560.), &dir.join("failed.png"));
+    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("failed.png"));
     view.selected = Some(0);
-    gpu.capture(&view.draw(896., 560.), &dir.join("inspector.png"));
+    gpu.capture(
+        &view.draw(SIZE[0], SIZE[1]),
+        SIZE,
+        &dir.join("inspector.png"),
+    );
     view.draft = Some(Draft::from_info(
         "https://example.org/watch".into(),
         yt_download::Inspection {
@@ -418,7 +459,7 @@ fn capture(dir: &std::path::Path) -> Result<()> {
         },
     ));
     view.draft.as_mut().unwrap().image = Some(fixture(0));
-    gpu.capture(&view.draw(896., 560.), &dir.join("formats.png"));
+    gpu.capture(&view.draw(SIZE[0], SIZE[1]), SIZE, &dir.join("formats.png"));
     Ok(())
 }
 
@@ -460,35 +501,90 @@ fn fixture(index: usize) -> figleaf::Image {
 fn controls_follow_filtered_jobs() {
     let mut v = View::default();
     for id in 1..=12 {
-        v.jobs.push(Snapshot {
-            id,
-            state: if id % 2 == 0 {
-                State::Paused
-            } else {
-                State::Queued
-            },
-            backend: yt_download::Backend::YtDlp,
-            resolved_format: Some("1920×1080 · avc1 · aac".into()),
-            source_host: Some("example.org".into()),
-            format: Some("137+ba".into()),
-            title: None,
-            destination: "example.mkv".into(),
-            error: None,
-            progress: None,
-            published: false,
-        });
+        let state = if id % 2 == 0 {
+            State::Paused
+        } else {
+            State::Queued
+        };
+        v.jobs.push(job(id, state));
     }
+    // Hovering a row reveals its buttons; elsewhere on it, a click selects.
+    v.mouse = (590., 80.);
     v.draw(680., 320.);
-    v.mouse = (540., 150.);
     assert_eq!(v.hit(), Some(Hit::Control(1, Action::Pause)));
+    v.mouse = (300., 80.);
+    assert_eq!(v.hit(), Some(Hit::Inspect(1)));
+    v.mouse = (300., 142.);
+    assert_eq!(v.hit(), Some(Hit::Select(2)));
     v.filter = 2;
+    v.mouse = (590., 80.);
     v.draw(680., 320.);
     assert_eq!(v.hit(), Some(Hit::Control(2, Action::Resume)));
     v.scroll(99);
+    v.mouse = (650., 204.);
     v.draw(680., 320.);
-    v.mouse = (640., 230.);
     assert_eq!(v.hit(), Some(Hit::Control(12, Action::Cancel)));
     v.filter = 3;
     v.draw(680., 320.);
     assert_eq!(v.hit(), None);
+}
+
+#[test]
+fn keys_follow_the_highlight() {
+    let mut v = View::default();
+    v.draw(680., 320.);
+    v.step(1);
+    assert_eq!((v.enter(), v.space(), v.delete()), (None, None, None));
+    for (id, state) in [
+        State::Running,
+        State::Paused,
+        State::Done,
+        State::Failed,
+        State::Queued,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        v.jobs.push(job(id as u64, state));
+    }
+    v.draw(680., 320.);
+    assert_eq!(v.enter(), Some(Hit::Control(0, Action::Pause)));
+    assert_eq!(v.delete(), Some(Hit::Control(0, Action::Cancel)));
+    v.step(2);
+    assert_eq!((v.enter(), v.delete()), (Some(Hit::Reveal(2)), None));
+    assert_eq!(v.space(), Some(Hit::Inspect(2)));
+    // The highlight stops at the end and stays visible.
+    v.step(9);
+    v.draw(680., 320.);
+    assert_eq!((v.cursor, v.offset), (Some(4), 2));
+    // Details follow the highlight and Space closes them.
+    v.selected = v.cursor;
+    v.step(-1);
+    v.draw(680., 320.);
+    assert_eq!((v.selected, v.space()), (Some(3), Some(Hit::Close)));
+    assert_eq!(v.enter(), Some(Hit::Control(3, Action::Retry)));
+    // A filter that hides the highlighted job moves the highlight.
+    v.selected = None;
+    v.filter = 3;
+    assert_eq!(v.enter(), None);
+    v.offset = 0;
+    v.draw(680., 320.);
+    assert_eq!(v.enter(), Some(Hit::Reveal(2)));
+}
+
+#[cfg(test)]
+fn job(id: u64, state: State) -> Snapshot {
+    Snapshot {
+        id,
+        state,
+        backend: yt_download::Backend::YtDlp,
+        resolved_format: None,
+        source_host: None,
+        format: None,
+        title: None,
+        destination: "example.mkv".into(),
+        error: None,
+        progress: None,
+        published: false,
+    }
 }
