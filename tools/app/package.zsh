@@ -7,8 +7,8 @@ name="yt-download"
 bin=yt-download-ui
 identifier=app.ytdownload.desktop
 version=0.1.0
-icon=target/release/AppIcon.icns
-custom_icon=0
+icon=assets/AppIcon-violet.icns
+custom_icon=1
 
 install_app=0
 launch=0
@@ -72,13 +72,6 @@ stage=$(mktemp -d "$out/.bundle.XXXXXXXX")
 contents="$stage/$name.app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 755 "$out/$bin" "$contents/MacOS/$bin"
-iconset="$stage/AppIcon.iconset"
-mkdir "$iconset"
-for size in 16 32 128 256 512; do
-    rsvg-convert -w "$size" assets/AppIcon.svg -o "$iconset/icon_${size}x${size}.png"
-    rsvg-convert -w "$((size*2))" assets/AppIcon.svg -o "$iconset/icon_${size}x${size}@2x.png"
-done
-iconutil -c icns "$iconset" -o "$icon"
 cp "$icon" "$contents/Resources/AppIcon.icns"
 plist="$contents/Info.plist"
 plutil -create xml1 "$plist"

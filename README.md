@@ -235,7 +235,7 @@ framing and queue submission in a temporary home with downloads locked.
 ## Install the macOS application
 
 Run `cargo bundle --install` from this checkout with Xcode command line
-tools and librsvg (`rsvg-convert`) installed. This builds a locally signed
+tools installed. This builds a locally signed
 release in `/Applications/yt-download.app`. Run `cargo bundle` without
 flags to build only. Press Command-B again after each upgrade to update
 the standalone native helper.
