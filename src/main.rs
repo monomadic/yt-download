@@ -1,336 +1,106 @@
-//! Loopback experiment for finite MKVs with complete-cluster checkpoints.
-mod manager;
-mod pair;
-use anyhow::{Context, Result, bail, ensure};
-use frontload::mkv::progressive::{self, Slots};
-use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::{Read, Write},
-    path::Path,
-    time::Duration,
+use anyhow::{Context, Result, bail};
+use yt_download::{
+    Action, Backend, Download, Manager, inspect,
+    native::{self, Commit, Operation},
 };
 
-const CHUNK: u64 = 256 * 1024;
-const MAX_ELEMENT: usize = 16 * 1024 * 1024;
-const WORKERS: u64 = 6;
-
-#[derive(Serialize, Deserialize, Debug)]
-struct Record {
-    version: u32,
-    url: String,
-    total: u64,
-    committed: u64,
-    overlap: String,
-    output: u64,
-    prefix: String,
-}
-
-struct Checkpoint {
-    file: File,
-    slots: Slots,
-    generation: u64,
-    json: Vec<u8>,
-}
-
-impl Checkpoint {
-    fn open(path: &str) -> Result<Self> {
-        let mut file = File::options().read(true).write(true).open(path)?;
-        file.try_lock()?;
-        let (slots, generation, json) = Slots::recover(&mut file)?;
-        Ok(Self {
-            file,
-            slots,
-            generation,
-            json,
-        })
-    }
-    fn paired(&self) -> Result<bool> {
-        #[derive(Deserialize)]
-        struct Version {
-            version: u8,
-        }
-        Ok(serde_json::from_slice::<Version>(&self.json)?.version == 3)
-    }
-}
-
-struct Stream {
-    file: File,
-    slots: Slots,
-    generation: u64,
-    record: Record,
-    hash: blake3::Hasher,
-    buffered: Vec<u8>,
-    tail: Vec<u8>,
-}
-
-impl Stream {
-    fn start(path: &str, url: String, total: u64, head: Vec<u8>) -> Result<Self> {
-        let header = progressive::prepare(&head, total)?;
-        let mut file = File::options()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path)?;
-        file.try_lock()?;
-        file.write_all(&header.bytes)?;
-        let mut hash = blake3::Hasher::new();
-        hash.update(&header.bytes[..header.slots.range().start]);
-        let mut stream = Self {
-            file,
-            slots: header.slots,
-            generation: 0,
-            hash,
-            record: Record {
-                version: 2,
-                url,
-                total,
-                committed: header.consumed as u64,
-                output: header.bytes.len() as u64,
-                overlap: String::new(),
-                prefix: String::new(),
-            },
-            tail: head[..header.consumed].to_vec(),
-            buffered: vec![],
-        };
-        stream.push(&head[header.consumed..])?;
-        if stream.generation == 0 {
-            stream.checkpoint()?
-        }
-        Ok(stream)
-    }
-
-    fn recover(checkpoint: Checkpoint) -> Result<Self> {
-        let Checkpoint {
-            mut file,
-            slots,
-            generation,
-            json,
-        } = checkpoint;
-        let record: Record = serde_json::from_slice(&json)?;
-        ensure!(
-            record.version == 2
-                && record.committed > 0
-                && slots.matches(record.committed, record.output, record.total)
-                && generation < u64::MAX,
-            "invalid checkpoint"
-        );
-        let hash = slots.hash_prefix(&mut file, record.output)?;
-        ensure!(
-            hash.finalize().to_hex().as_str() == record.prefix,
-            "damaged prefix"
-        );
-        Ok(Self {
-            file,
-            slots,
-            generation,
-            record,
-            hash,
-            buffered: vec![],
-            tail: vec![],
-        })
-    }
-
-    fn checkpoint(&mut self) -> Result<()> {
-        self.tail.drain(..self.tail.len().saturating_sub(4096));
-        self.record.overlap = blake3::hash(&self.tail).to_hex().to_string();
-        self.record.prefix = self.hash.finalize().to_hex().to_string();
-        self.generation = self
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("generation overflow"))?;
-        self.slots.publish(
-            &mut self.file,
-            self.generation,
-            &serde_json::to_vec(&self.record)?,
-        )?;
-        println!(
-            "committed {} / {}",
-            self.record.committed, self.record.total
-        );
-        Ok(())
-    }
-
-    fn push(&mut self, data: &[u8]) -> Result<()> {
-        self.buffered.extend_from_slice(data);
-        let eof = self.record.committed + self.buffered.len() as u64 == self.record.total;
-        let ready = progressive::batch(&self.buffered, eof)?;
-        if !ready.is_empty() {
-            self.file.write_all(&ready)?;
-            self.hash.update(&ready);
-            self.tail.extend(self.buffered.drain(..ready.len()));
-            self.record.committed += ready.len() as u64;
-            self.record.output += ready.len() as u64;
-            self.checkpoint()?;
-        }
-        ensure!(
-            self.buffered.len() <= MAX_ELEMENT,
-            "element exceeds buffer limit"
-        );
-        Ok(())
-    }
-}
-
-fn fixture_url(url: &str) -> Result<()> {
-    let port = url
-        .strip_prefix("http://127.0.0.1:")
-        .and_then(|s| s.split_once('/'))
-        .filter(|(_, name)| matches!(*name, "media.mkv" | "video.mkv" | "audio.mkv"))
-        .map(|(port, _)| port)
-        .context("loopback fixture only")?;
-    port.parse::<u16>()?;
-    Ok(())
-}
-
-fn resolve(url: &str) -> Result<String> {
-    fixture_url(url)?;
-    let result = std::process::Command::new("yt-dlp")
-        .args([
-            "--ignore-config",
-            "--no-cache-dir",
-            "--simulate",
-            "--dump-single-json",
-            "--no-playlist",
-            "--proxy",
-            "",
-            "--",
-            url,
-        ])
-        .output()?;
-    ensure!(
-        result.status.success(),
-        "yt-dlp failed: {}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    let info: serde_json::Value = serde_json::from_slice(&result.stdout)?;
-    Ok(info["url"]
-        .as_str()
-        .context("expected direct media")?
-        .to_owned())
-}
-
-fn fetch(agent: &ureq::Agent, url: &str, start: u64, end: u64) -> Result<(Vec<u8>, u64)> {
-    fixture_url(url)?;
-    let res = agent
-        .get(url)
-        .set("Range", &format!("bytes={start}-{}", end - 1))
-        .set("Accept-Encoding", "identity")
-        .call()?;
-    ensure!(res.status() == 206, "server ignored range");
-    let total = res
-        .header("Content-Range")
-        .and_then(|s| s.strip_prefix(&format!("bytes {start}-{}/", end - 1)))
-        .context("range mismatch")?
-        .parse()?;
-    ensure!(total >= end, "invalid size");
-    let mut data = Vec::new();
-    res.into_reader()
-        .take(end - start + 1)
-        .read_to_end(&mut data)?;
-    ensure!(data.len() as u64 == end - start, "bad body length");
-    Ok((data, total))
-}
-
-fn transfer(agent: &ureq::Agent, stream: &mut Stream, stop: u64) -> Result<()> {
-    let url = stream.record.url.clone();
-    let total = stream.record.total;
-    let mut cursor = stream.record.committed + stream.buffered.len() as u64;
-    std::thread::scope(|scope| -> Result<()> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut next = cursor;
-        let mut pending = BTreeMap::new();
-        let mut active = 0;
-        while cursor < stop {
-            while active < WORKERS && next < stop && next < cursor + 2 * WORKERS * CHUNK {
-                let start = next;
-                next = (next + CHUNK).min(total);
-                let end = next;
-                let tx = tx.clone();
-                let url = &url;
-                scope.spawn(move || {
-                    let _ = tx.send((start, fetch(agent, url, start, end)));
-                });
-                active += 1;
-            }
-            let (start, result) = rx.recv()?;
-            active -= 1;
-            let (data, size) = result?;
-            ensure!(size == total, "size changed");
-            pending.insert(start, data);
-            while let Some(data) = pending.remove(&cursor) {
-                stream.push(&data)?;
-                cursor += data.len() as u64;
+fn main() -> Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let op = match args.as_slice() {
+        [cmd, args @ ..] if cmd == "queue" => return queue(args),
+        [cmd, v, a, path, p] if cmd == "pair" => Operation::Pair(v, a, path, p.parse()?),
+        [cmd, url, path, p] if cmd == "start" => Operation::Start(url, path, p.parse()?),
+        [cmd, path] if cmd == "resume" => Operation::Resume(path),
+        [cmd, path, out] if cmd == "finish" => Operation::Finish(path, out),
+        _ => bail!(
+            "queue COMMAND | start URL FILE PERCENT | pair VIDEO AUDIO FILE PERCENT | resume FILE | finish FILE OUTPUT"
+        ),
+    };
+    native::execute(op, &mut |commit| {
+        match commit {
+            Commit::Single(bytes, total) => println!("committed {bytes} / {total}"),
+            Commit::Paired(bytes, generation) => {
+                println!("committed {bytes} bytes (checkpoint {generation})")
             }
         }
         Ok(())
     })
 }
 
-fn main() -> Result<()> {
-    let args: Vec<_> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "queue") {
-        return manager::cli(&args[1..]);
-    }
-    let agent = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(Duration::from_secs(10))
-        .build();
-    let (mut stream, percent) = match args.as_slice() {
-        [cmd, v, a, path, p] if cmd == "pair" => {
-            return pair::start(&agent, [v, a], path, p.parse()?);
-        }
-        [cmd, url, path, p] if cmd == "start" => {
-            let percent = p.parse::<u64>()?;
-            ensure!((1..=100).contains(&percent), "invalid percentage");
-            let url = resolve(url)?;
-            let (head, total) = fetch(&agent, &url, 0, CHUNK)?;
-            (Stream::start(path, url, total, head)?, percent)
-        }
-        [cmd, path] if cmd == "resume" => {
-            let checkpoint = Checkpoint::open(path)?;
-            if checkpoint.paired()? {
-                return pair::handle(&agent, path, None, checkpoint);
+fn queue(args: &[String]) -> Result<()> {
+    let manager = Manager::open_default()?;
+    match args {
+        [cmd, url, dest, opts @ ..] if cmd == "add" => {
+            let mut request = Download::new(url, dest);
+            let mut options = opts.iter();
+            while let Some(arg) = options.next() {
+                match arg.as_str() {
+                    "--native" => request.backend = Backend::Native,
+                    "--format" => {
+                        request.format = Some(options.next().context("missing format")?.clone())
+                    }
+                    "--cookies-from-browser" => {
+                        request.browser = Some(options.next().context("missing browser")?.clone())
+                    }
+                    _ => bail!("unknown job option"),
+                }
             }
-            let mut stream = Stream::recover(checkpoint)?;
-            let r = &stream.record;
-            let (tail, total) = fetch(
-                &agent,
-                &r.url,
-                r.committed.saturating_sub(4096),
-                r.committed,
-            )?;
-            ensure!(
-                total == r.total && blake3::hash(&tail).to_hex().as_str() == r.overlap,
-                "source mismatch"
-            );
-            stream.tail = tail;
-            stream.file.set_len(r.output)?;
-            (stream, 100)
+            println!("{}", manager.enqueue(request)?);
         }
-        [cmd, path, out] if cmd == "finish" => {
-            let checkpoint = Checkpoint::open(path)?;
-            if checkpoint.paired()? {
-                return pair::handle(&agent, path, Some(out), checkpoint);
+        [cmd] if cmd == "list" => {
+            for j in manager.snapshot()? {
+                let progress = j
+                    .progress
+                    .map(|p| {
+                        format!(
+                            "{} {} {} {}",
+                            p.bytes,
+                            p.total.map_or("NA".into(), |x| x.to_string()),
+                            p.bytes_per_second.map_or("NA".into(), |x| x.to_string()),
+                            p.eta_seconds.map_or("NA".into(), |x| x.to_string())
+                        )
+                    })
+                    .unwrap_or_default();
+                println!(
+                    "{} {:?} {:?} {} {} {}",
+                    j.id,
+                    j.state,
+                    j.backend,
+                    j.destination.display(),
+                    progress,
+                    j.error.as_deref().unwrap_or("")
+                );
             }
-            let mut stream = Stream::recover(checkpoint)?;
-            let r = &stream.record;
-            ensure!(
-                r.committed == r.total && std::fs::metadata(path)?.len() == r.output,
-                "incomplete"
-            );
-            let out = Path::new(out);
-            ensure!(!out.try_exists()?, "output exists");
-            stream.slots.seal(&mut stream.file)?;
-            frontload::mkv::copy::copy(Path::new(path), out, Default::default())?;
-            let report = frontload::check(out)?;
-            ensure!(report.ok(), "{report:?}");
-            return Ok(());
         }
+        [cmd, rest @ ..] if cmd == "run" && rest.len() <= 1 => {
+            if let Err(err) = manager.run(rest.first().map(|s| s.parse()).transpose()?.unwrap_or(2))
+            {
+                for j in manager.snapshot()? {
+                    if let Some(e) = j.error {
+                        eprintln!("Job {}: {e}", j.id)
+                    }
+                }
+                return Err(err);
+            }
+        }
+        [cmd, url] if cmd == "inspect" => {
+            let info = inspect(url)?;
+            println!("{}\n{}", info.metadata, info.formats);
+        }
+        [cmd, id] => manager.control(
+            id.parse()?,
+            match cmd.as_str() {
+                "pause" => Action::Pause,
+                "cancel" => Action::Cancel,
+                "resume" => Action::Resume,
+                "retry" => Action::Retry,
+                "again" => Action::Again,
+                _ => bail!("invalid command"),
+            },
+        )?,
         _ => bail!(
-            "start URL FILE PERCENT | pair VIDEO AUDIO FILE PERCENT | resume FILE | finish FILE OUTPUT"
+            "queue add URL OUTPUT.mkv [--format FORMAT] [--cookies-from-browser BROWSER] [--native] | inspect URL | list | run [N] | pause/resume/cancel/retry/again ID"
         ),
-    };
-    let stop = (u128::from(stream.record.total) * u128::from(percent) / 100) as u64;
-    transfer(&agent, &mut stream, stop)
+    }
+    Ok(())
 }

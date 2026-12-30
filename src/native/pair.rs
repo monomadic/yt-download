@@ -227,7 +227,7 @@ struct Output {
 }
 
 impl Output {
-    fn save(&mut self, inputs: &[Input; 2]) -> Result<()> {
+    fn save(&mut self, inputs: &[Input; 2], report: &mut super::Reporter) -> Result<()> {
         let bytes = self.mux.drain()?;
         if bytes.is_empty() {
             return Ok(());
@@ -250,14 +250,16 @@ impl Output {
             self.generation,
             &serde_json::to_vec(&state)?,
         )?;
-        println!(
-            "committed {} bytes (checkpoint {})",
-            self.end, self.generation
-        );
+        report(super::Commit::Paired(self.end, self.generation))?;
         Ok(())
     }
 
-    fn transfer(mut self, mut inputs: [Input; 2], stop: i64) -> Result<()> {
+    fn transfer(
+        mut self,
+        mut inputs: [Input; 2],
+        stop: i64,
+        report: &mut super::Reporter,
+    ) -> Result<()> {
         let mut start = None;
         let mut buffered = 0usize;
         loop {
@@ -277,7 +279,7 @@ impl Output {
             if buffered >= 8 * 1024 * 1024
                 || start.is_some_and(|t| time.saturating_sub(t) >= 1_000_000_000)
             {
-                self.save(&inputs)?;
+                self.save(&inputs, report)?;
                 buffered = 0;
                 start = None;
             }
@@ -286,7 +288,7 @@ impl Output {
             buffered += packet.data.len();
             inputs[i].next = inputs[i].reader.next_packet()?;
         }
-        self.save(&inputs)
+        self.save(&inputs, report)
     }
 }
 
@@ -297,7 +299,13 @@ fn mux(inputs: &[Input; 2]) -> Result<Mux> {
     ])?)
 }
 
-pub fn start(agent: &ureq::Agent, urls: [&str; 2], path: &str, percent: u64) -> Result<()> {
+pub fn start(
+    agent: &ureq::Agent,
+    urls: [&str; 2],
+    path: &str,
+    percent: u64,
+    report: &mut super::Reporter,
+) -> Result<()> {
     ensure!((1..=100).contains(&percent), "invalid percentage");
     let inputs = inputs(agent, urls, None)?;
     let stop = if percent == 100 {
@@ -326,7 +334,7 @@ pub fn start(agent: &ureq::Agent, urls: [&str; 2], path: &str, percent: u64) -> 
         end,
         generation: 0,
     }
-    .transfer(inputs, stop)
+    .transfer(inputs, stop, report)
 }
 
 pub(super) fn handle(
@@ -334,6 +342,7 @@ pub(super) fn handle(
     path: &str,
     out: Option<&str>,
     checkpoint: super::Checkpoint,
+    report: &mut super::Reporter,
 ) -> Result<()> {
     let super::Checkpoint {
         mut file,
@@ -387,7 +396,7 @@ pub(super) fn handle(
             end: state.output,
             generation,
         }
-        .transfer(inputs, i64::MAX)?;
+        .transfer(inputs, i64::MAX, report)?;
     }
     Ok(())
 }

@@ -7,7 +7,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-pub(super) enum Backend {
+pub enum Backend {
     YtDlp,
     Native,
 }
@@ -108,7 +108,7 @@ fn ytdlp() -> Command {
     c
 }
 const META: &str = "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration})j";
-pub(super) fn inspect(url: &str) -> Result<()> {
+pub(super) fn inspect(url: &str) -> Result<Inspection> {
     let out = ytdlp()
         .args([
             "--simulate",
@@ -121,10 +121,12 @@ pub(super) fn inspect(url: &str) -> Result<()> {
         ])
         .output()?;
     ensure!(out.status.success(), "yt-dlp inspection failed");
-    for line in String::from_utf8(out.stdout)?.lines() {
-        println!("{}", serde_json::from_str::<Value>(line)?)
-    }
-    Ok(())
+    let text = String::from_utf8(out.stdout)?;
+    let mut lines = text.lines();
+    Ok(Inspection {
+        metadata: serde_json::from_str(lines.next().context("missing metadata")?)?,
+        formats: serde_json::from_str(lines.next().context("missing formats")?)?,
+    })
 }
 fn identity(v: &Value) -> Result<String> {
     let key = v["extractor_key"].as_str().context("missing extractor")?;
@@ -144,16 +146,42 @@ impl Engine for Backend {
         match self {
             Backend::Native => {
                 let part = j.work.join("partial.mkv");
-                let mut cmd = Command::new(env::current_exe()?);
-                if part.exists() {
-                    cmd.arg("resume").arg(&part);
-                } else {
-                    cmd.args(["start", &j.url]).arg(&part).arg("100");
+                use crate::native::{Commit, Operation, execute};
+                let stage = j.work.join("movie.mkv");
+                let part = part.to_str().context("native path requires UTF-8")?;
+                let stage = stage.to_str().context("native path requires UTF-8")?;
+                let mut report = |commit| {
+                    w.db.job(j.id, true, |job| {
+                        ensure!(job.state == Running, "stopped");
+                        if let Commit::Single(bytes, total) = commit {
+                            job.progress = Some(format!("{bytes} {total} NA NA"));
+                        }
+                        Ok(())
+                    })
+                };
+                if !Path::new(stage).exists() {
+                    let op = if Path::new(part).exists() {
+                        Operation::Resume(part)
+                    } else {
+                        Operation::Start(&j.url, part, 100)
+                    };
+                    execute(op, &mut report)?;
+                    // Only expose a fully verified native copy to the publishing step.
+                    let scratch = tempfile::tempdir_in(&j.work)?;
+                    let output = scratch.path().join("finished.mkv");
+                    execute(
+                        Operation::Finish(
+                            part,
+                            output.to_str().context("native path requires UTF-8")?,
+                        ),
+                        &mut report,
+                    )?;
+                    fs::hard_link(output, stage)?;
                 }
-                w.command(cmd, "native transfer failed")?;
-                let mut cmd = Command::new(env::current_exe()?);
-                cmd.arg("finish").arg(part).arg(j.work.join("movie.mkv"));
-                w.command(cmd, "native finalisation failed")?;
+                ensure!(
+                    frontload::check(Path::new(stage))?.ok(),
+                    "native output verification failed"
+                );
             }
             Backend::YtDlp => {
                 let base = || {

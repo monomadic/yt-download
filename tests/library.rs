@@ -1,0 +1,56 @@
+//! Consumer tests import only the public library API.
+use yt_download::{Action, Backend, Download, Manager, State};
+
+#[test]
+fn independent_queue_and_coalesced_notifications() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let manager = Manager::open(root.path())?;
+    let events = manager.subscribe();
+    let id = manager.enqueue(Download::new(
+        "https://example.org/watch",
+        root.path().join("test.mkv"),
+    ))?;
+    manager.clone().control(id, Action::Pause)?;
+    events.try_recv()?;
+    assert!(events.try_recv().is_err());
+    manager.spawn(1).join().unwrap()?;
+    let reopened = Manager::open(root.path())?;
+    assert_eq!(reopened.snapshot()?[0].state, State::Paused);
+    reopened.control(id, Action::Resume)?;
+    assert_eq!(manager.snapshot()?[0].state, State::Queued);
+    assert!(manager.control(id, Action::Retry).is_err());
+    manager.control(id, Action::Cancel)?;
+    assert_eq!(reopened.snapshot()?[0].state, State::Cancelled);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the loopback media server in tests/manager.py"]
+fn embedded_native_download() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let manager = Manager::open(root.path())?;
+    let events = manager.subscribe();
+    let dest = root.path().join("embedded.mkv");
+    let mut request = Download::new(std::env::var("YT_TEST_URL")?, &dest);
+    request.backend = Backend::Native;
+    let id = manager.enqueue(request)?;
+    events.try_recv()?;
+    let task = manager.spawn(1);
+    let mut progress = false;
+    while !task.is_finished() {
+        if events
+            .recv_timeout(std::time::Duration::from_millis(250))
+            .is_ok()
+        {
+            let snapshot = manager.snapshot()?;
+            assert_eq!(snapshot[0].id, id);
+            progress |= snapshot[0]
+                .progress
+                .is_some_and(|p| p.bytes > 0 && p.total.is_some());
+        }
+    }
+    task.join().unwrap()?;
+    assert!(progress && dest.is_file());
+    assert_eq!(manager.snapshot()?[0].state, State::Done);
+    Ok(())
+}

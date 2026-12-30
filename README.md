@@ -18,6 +18,36 @@ Avoid signed links and secrets. Browser access is opt-in. The queue stores
 the browser selector, never a cookie export. Inspection prints metadata and
 formats as two JSON lines. Each job handles one item.
 
+## Embedding in a Rust application
+
+Add `yt-download = { path = "../yt-download" }` under the client’s Cargo
+dependencies. Import `yt_download` from Rust. The CLI is a client of this
+same library. No CLI process, UI framework or async runtime is required.
+The external media tools above are still needed.
+
+```rust
+use yt_download::{Action, Download, Manager};
+
+let manager = Manager::open_default()?;
+let changes = manager.subscribe();
+let id = manager.enqueue(Download::new(url, destination))?;
+let runner = manager.spawn(2);
+```
+
+Keep the manager and runner handle in application state. Use
+`Manager::open(directory)` for a separate profile. Read `manager.snapshot()?`
+initially and again when `changes` signals. Each snapshot includes job IDs,
+states, destination, title, numeric progress, publication status and errors.
+Notifications coalesce and cover the manager and its clones. Refresh
+separately for edits from another process. Use `manager.control(id, Action::Pause)?`
+or the corresponding Resume, Cancel, Retry or Again action.
+
+Queue operations can block on disk, and `yt_download::inspect(url)` can
+block on the network. Keep these on a background thread. Join the runner
+off the UI thread and read a final snapshot even on failure. The runner
+drains runnable jobs and exits. Dropping the handle does not stop downloads.
+See [the library example](src/lib.rs) and [consumer tests](tests/library.rs).
+
 ## Controls
 
 Run these in a second terminal. Use the numeric ID printed by add.

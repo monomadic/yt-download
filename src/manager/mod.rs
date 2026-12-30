@@ -4,7 +4,8 @@ mod archive;
 mod engine;
 use State::*;
 use anyhow::{Context, Result, bail, ensure};
-use engine::{Backend, Engine};
+pub use engine::Backend;
+use engine::Engine;
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -17,7 +18,7 @@ use std::{
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
-enum State {
+pub enum State {
     Queued,
     Running,
     Paused,
@@ -51,29 +52,19 @@ struct Queue {
     version: u32,
     jobs: Vec<Job>,
 }
-struct Store(PathBuf);
+struct Store {
+    directory: PathBuf,
+    subscribers: std::sync::Mutex<Vec<std::sync::mpsc::SyncSender<()>>>,
+}
 impl Store {
-    fn open() -> Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
-        let dir = match env::var_os("YT_DOWNLOAD_HOME") {
-            Some(p) => PathBuf::from(p),
-            None => PathBuf::from(env::var_os("HOME").context("missing HOME")?)
-                .join(".config/yt-download"),
-        };
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&dir)?;
-        Ok(Self(dir))
-    }
     fn transaction<T>(&self, write: bool, f: impl FnOnce(&mut Vec<Job>) -> Result<T>) -> Result<T> {
         let lock = File::options()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.0.join("queue.lock"))?;
+            .open(self.directory.join("queue.lock"))?;
         lock.lock()?;
-        let path = self.0.join("queue.json");
+        let path = self.directory.join("queue.json");
         let mut q: Queue = match File::open(&path) {
             Ok(file) => serde_json::from_reader(file)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Queue {
@@ -85,12 +76,18 @@ impl Store {
         ensure!(q.version == 1, "unsupported queue version");
         let result = f(&mut q.jobs)?;
         if write {
-            let mut tmp = tempfile::NamedTempFile::new_in(&self.0)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&self.directory)?;
             serde_json::to_writer(&mut tmp, &q)?;
             tmp.flush()?;
             tmp.as_file().sync_all()?;
             tmp.persist(path)?;
-            File::open(&self.0)?.sync_all()?;
+            File::open(&self.directory)?.sync_all()?;
+            self.subscribers.lock().unwrap().retain(|tx| {
+                !matches!(
+                    tx.try_send(()),
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_))
+                )
+            });
         }
         Ok(result)
     }
@@ -102,8 +99,15 @@ impl Store {
                 .context("unknown job")?)
         })
     }
-    fn add(&self, url: &str, out: &str, opts: &[String]) -> Result<u64> {
-        validate_url(url)?;
+    fn add(&self, request: Download) -> Result<u64> {
+        let Download {
+            url,
+            destination: out,
+            backend,
+            format,
+            browser,
+        } = request;
+        validate_url(&url)?;
         let path = std::path::absolute(out)?;
         ensure!(
             path.extension().is_some_and(|s| s == "mkv"),
@@ -111,21 +115,8 @@ impl Store {
         );
         let parent = path.parent().context("missing parent")?.canonicalize()?;
         let dest = parent.join(path.file_name().context("missing filename")?);
-        let mut backend = Backend::YtDlp;
-        let (mut format, mut browser) = (None, None);
-        let mut options = opts.iter();
-        while let Some(arg) = options.next() {
-            match arg.as_str() {
-                "--native" => {
-                    super::fixture_url(url)?;
-                    backend = Backend::Native
-                }
-                "--format" => format = Some(options.next().context("missing format")?.clone()),
-                "--cookies-from-browser" => {
-                    browser = Some(options.next().context("missing browser")?.clone())
-                }
-                _ => bail!("unknown job option"),
-            }
+        if backend == Backend::Native {
+            crate::native::fixture_url(&url)?;
         }
         ensure!(
             backend == Backend::YtDlp || (format.is_none() && browser.is_none()),
@@ -152,7 +143,7 @@ impl Store {
             jobs.push(Job {
                 id,
                 backend,
-                url: url.into(),
+                url,
                 dest,
                 work,
                 format,
@@ -190,7 +181,7 @@ fn run(store: Arc<Store>, limit: usize) -> Result<()> {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(store.0.join("runner.lock"))?,
+            .open(store.directory.join("runner.lock"))?,
     );
     lease.try_lock().context("queue already running")?;
     store.transaction(true, |jobs| {
@@ -251,7 +242,7 @@ fn run(store: Arc<Store>, limit: usize) -> Result<()> {
                             Err(e) => {
                                 j.state = Failed;
                                 j.error = Some(e.to_string());
-                                eprintln!("Job {id}: {e}");
+
                                 Ok(true)
                             }
                         }
@@ -277,52 +268,157 @@ fn run(store: Arc<Store>, limit: usize) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn cli(args: &[String]) -> Result<()> {
-    let store = Arc::new(Store::open()?);
-    match args {
-        [cmd, url, dest, opts @ ..] if cmd == "add" => println!("{}", store.add(url, dest, opts)?),
-        [cmd] if cmd == "list" => store.transaction(false, |jobs| {
-            for j in jobs {
-                println!(
-                    "{} {:?} {:?} {} {} {}",
-                    j.id,
-                    j.state,
-                    j.backend,
-                    j.dest.display(),
-                    j.progress.as_deref().unwrap_or(""),
-                    j.error.as_deref().unwrap_or("")
-                )
-            }
-            Ok(())
-        })?,
-        [cmd, rest @ ..] if cmd == "run" && rest.len() <= 1 => run(
-            store,
-            rest.first().map(|s| s.parse()).transpose()?.unwrap_or(2),
-        )?,
-        [cmd, url] if cmd == "inspect" => {
-            validate_url(url)?;
-            engine::inspect(url)?
+/// A single download. The URL is persisted verbatim, so supply a stable page URL.
+#[derive(Clone)]
+pub struct Download {
+    pub url: String,
+    pub destination: PathBuf,
+    pub backend: Backend,
+    pub format: Option<String>,
+    pub browser: Option<String>,
+}
+impl Download {
+    pub fn new(url: impl Into<String>, destination: impl Into<PathBuf>) -> Self {
+        Self {
+            url: url.into(),
+            destination: destination.into(),
+            backend: Backend::YtDlp,
+            format: None,
+            browser: None,
         }
-        [cmd, id] => store.job(id.parse()?, true, |j| {
-            j.state = match (cmd.as_str(), j.state) {
-                ("pause", Queued | Running) => Paused,
-                ("cancel", Queued | Paused | Running | Failed) => Cancelled,
-                ("resume", Paused) | ("retry", Failed | Cancelled) => Queued,
-                ("again", Archived) => {
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Pause,
+    Resume,
+    Cancel,
+    Retry,
+    Again,
+}
+
+/// Progress of the current stream, which may change between video and audio.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub bytes: u64,
+    pub total: Option<u64>,
+    pub bytes_per_second: Option<f64>,
+    pub eta_seconds: Option<u64>,
+}
+impl Progress {
+    fn parse(raw: &str) -> Option<Self> {
+        let mut fields = raw.split_whitespace();
+        Some(Self {
+            bytes: fields.next()?.parse().ok()?,
+            total: fields.next().and_then(|s| s.parse().ok()),
+            bytes_per_second: fields.next().and_then(|s| s.parse().ok()),
+            eta_seconds: fields.next().and_then(|s| s.parse().ok()),
+        })
+    }
+}
+/// Public job view. Excludes credential selectors, raw URLs and staging details.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub id: u64,
+    pub state: State,
+    pub backend: Backend,
+    pub destination: PathBuf,
+    pub title: Option<String>,
+    pub progress: Option<Progress>,
+    pub error: Option<String>,
+    pub published: bool,
+}
+pub struct Inspection {
+    pub metadata: serde_json::Value,
+    pub formats: serde_json::Value,
+}
+/// Ask yt-dlp for public metadata and format descriptions. Blocks on network I/O.
+pub fn inspect(url: &str) -> Result<Inspection> {
+    validate_url(url)?;
+    engine::inspect(url)
+}
+
+/// Cloneable, thread-safe handle. Clones share change notifications.
+#[derive(Clone)]
+pub struct Manager(Arc<Store>);
+impl Manager {
+    /// Use YT_DOWNLOAD_HOME or ~/.config/yt-download.
+    pub fn open_default() -> Result<Self> {
+        let dir = match env::var_os("YT_DOWNLOAD_HOME") {
+            Some(p) => PathBuf::from(p),
+            None => PathBuf::from(env::var_os("HOME").context("missing HOME")?)
+                .join(".config/yt-download"),
+        };
+        Self::open(dir)
+    }
+    /// Open a private queue without changing the process environment.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let dir = std::path::absolute(path)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir)?;
+        Ok(Self(Arc::new(Store {
+            directory: dir,
+            subscribers: Default::default(),
+        })))
+    }
+    pub fn enqueue(&self, request: Download) -> Result<u64> {
+        self.0.add(request)
+    }
+    pub fn snapshot(&self) -> Result<Vec<Snapshot>> {
+        self.0.transaction(false, |jobs| {
+            Ok(jobs
+                .iter()
+                .map(|j| Snapshot {
+                    id: j.id,
+                    state: j.state,
+                    backend: j.backend,
+                    destination: j.dest.clone(),
+                    title: j.title.clone(),
+                    progress: j.progress.as_deref().and_then(Progress::parse),
+                    error: j.error.clone(),
+                    published: j.published,
+                })
+                .collect())
+        })
+    }
+    /// Subscribe before taking your initial snapshot. Notifications coalesce and
+    /// cover commits through this handle and its clones. Refresh separately for
+    /// changes made by other processes or independently opened handles.
+    pub fn subscribe(&self) -> std::sync::mpsc::Receiver<()> {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.0.subscribers.lock().unwrap().push(tx);
+        rx
+    }
+    /// Drain runnable jobs, blocking until idle. Errors on individual jobs
+    /// remain in their snapshots. Paused jobs require Resume and another run
+    /// if the runner has already exited.
+    pub fn run(&self, limit: usize) -> Result<()> {
+        run(self.0.clone(), limit)
+    }
+    /// Drain on a background thread without requiring an async runtime.
+    pub fn spawn(&self, limit: usize) -> thread::JoinHandle<Result<()>> {
+        let manager = self.clone();
+        thread::spawn(move || manager.run(limit))
+    }
+    pub fn control(&self, id: u64, action: Action) -> Result<()> {
+        self.0.job(id, true, |j| {
+            j.state = match (action, j.state) {
+                (Action::Pause, Queued | Running) => Paused,
+                (Action::Cancel, Queued | Paused | Running | Failed) => Cancelled,
+                (Action::Resume, Paused) | (Action::Retry, Failed | Cancelled) => Queued,
+                (Action::Again, Archived) => {
                     j.again = true;
                     Queued
                 }
-                _ => bail!("invalid command or job state"),
+                _ => bail!("invalid action for job state"),
             };
             Ok(())
-        })?,
-        _ => bail!(
-            "queue add URL OUTPUT.mkv [--format FORMAT] [--cookies-from-browser BROWSER] [--native] | inspect URL | list | run [N] | pause/resume/cancel/retry/again ID"
-        ),
+        })
     }
-    Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,7 +442,10 @@ mod tests {
         let path = dir.path().join("queue.json");
         let contents = r#"{"version":99,"jobs":[]}"#;
         fs::write(&path, contents)?;
-        let store = Store(dir.path().to_owned());
+        let store = Store {
+            directory: dir.path().to_owned(),
+            subscribers: Default::default(),
+        };
         assert!(store.transaction(true, |_| Ok(())).is_err());
         assert_eq!(fs::read_to_string(path)?, contents);
         Ok(())
