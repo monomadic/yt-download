@@ -173,3 +173,11 @@ tools and librsvg (`rsvg-convert`) installed. This builds a locally signed
 release in `/Applications/yt-download.app`. Run `cargo bundle` without
 flags to build only. Use Set up browser again after each upgrade to update
 the standalone native helper.
+
+### Cookie Jar
+
+Choose Cookie Jar in the extension to use the file configured by yt-dlp's
+`--cookies` setting. Each job uses its own temporary copy, so refresh the
+original from your signed-in browser when needed. For a failed job, open
+its details and choose Retry with Cookie Jar to reuse its destination.
+Reload the unpacked extension after updating its files.

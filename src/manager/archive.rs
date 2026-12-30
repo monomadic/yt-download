@@ -4,7 +4,7 @@ use std::{
     process::Command,
 };
 
-/// Only the archive setting crosses the configuration boundary. In particular,
+/// Only the requested path setting crosses the configuration boundary. In particular,
 /// user output templates, postprocessors and exec hooks never control a job.
 pub(super) fn configured() -> Result<Option<PathBuf>> {
     if let Some(p) = env::var_os("YT_DOWNLOAD_ARCHIVE") {
@@ -14,6 +14,20 @@ pub(super) fn configured() -> Result<Option<PathBuf>> {
             Ok(Some(std::path::absolute(p)?))
         };
     }
+    setting("download_archive")
+}
+
+pub(super) fn cookie_jar() -> Result<tempfile::NamedTempFile> {
+    let source = setting("cookiefile")?.context("No --cookies file configured in yt-dlp")?;
+    let mut private = tempfile::NamedTempFile::new()?;
+    let mut file = File::open(source).context("Cannot open the configured cookie jar")?;
+    ensure!(file.metadata()?.is_file(), "Expected a regular cookie file");
+    std::io::copy(&mut file, &mut private)?;
+    private.flush()?;
+    Ok(private)
+}
+
+fn setting(key: &str) -> Result<Option<PathBuf>> {
     let python = env::var_os("YT_DOWNLOAD_PYTHON")
         .map(PathBuf::from)
         .or_else(|| {
@@ -33,13 +47,15 @@ pub(super) fn configured() -> Result<Option<PathBuf>> {
         .args([
             "-I",
             "-c",
-            r#"import json, yt_dlp
-print(json.dumps(yt_dlp.parse_options().ydl_opts.get('download_archive')))"#,
+            r#"import json, sys, yt_dlp
+key=sys.argv.pop()
+print(json.dumps(yt_dlp.parse_options().ydl_opts.get(key)))"#,
+            key,
         ])
         .output()?;
     ensure!(
         out.status.success(),
-        "archive discovery unavailable: set YT_DOWNLOAD_PYTHON or YT_DOWNLOAD_ARCHIVE (empty disables)"
+        "yt-dlp configuration unavailable. Set YT_DOWNLOAD_PYTHON."
     );
     let path: Option<PathBuf> = serde_json::from_slice(&out.stdout)?;
     Ok(path.map(std::path::absolute).transpose()?)

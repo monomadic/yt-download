@@ -310,6 +310,7 @@ pub enum Action {
     Cancel,
     Retry,
     Again,
+    RetryWithJar,
 }
 
 /// Progress of the current stream, which may change between video and audio.
@@ -450,6 +451,11 @@ impl Manager {
                 (Action::Pause, Queued | Running) => Paused,
                 (Action::Cancel, Queued | Paused | Running | Failed) => Cancelled,
                 (Action::Resume, Paused) | (Action::Retry, Failed | Cancelled) => Queued,
+                (Action::RetryWithJar, Failed) if j.backend == Backend::YtDlp && !j.published => {
+                    j.browser = Some("configured-jar".into());
+                    j.error = None;
+                    Queued
+                }
                 (Action::Again, Archived) => {
                     j.again = true;
                     Queued

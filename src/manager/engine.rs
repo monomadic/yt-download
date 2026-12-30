@@ -196,12 +196,20 @@ impl Engine for Backend {
                 );
             }
             Backend::YtDlp => {
+                // yt-dlp writes back on exit. Keep concurrent jobs off the shared original.
+                let jar = if j.browser.as_deref() == Some("configured-jar") {
+                    Some(archive::cookie_jar()?)
+                } else {
+                    None
+                };
                 let base = || {
                     let mut c = ytdlp();
                     if let Some(f) = &j.format {
                         c.arg("-f").arg(f);
                     }
-                    if let Some(b) = &j.browser {
+                    if let Some(file) = &jar {
+                        c.arg("--cookies").arg(file.path());
+                    } else if let Some(b) = &j.browser {
                         c.arg("--cookies-from-browser").arg(b);
                     }
                     c
@@ -264,7 +272,7 @@ impl Worker<'_> {
         let running = || self.db.job(id, false, |j| Ok(j.state == Running));
         ensure!(running()?, "stopped");
         cmd.stdin(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .process_group(0);
         let fd = self.lease.as_raw_fd();
@@ -279,6 +287,15 @@ impl Worker<'_> {
             });
         }
         let mut child = cmd.spawn().context(error)?;
+        let stderr = child.stderr.take().unwrap();
+        let diagnostics = thread::spawn(move || {
+            use std::io::Read;
+            let mut input = BufReader::new(stderr);
+            let mut data = Vec::new();
+            let _ = input.by_ref().take(65536).read_to_end(&mut data);
+            let _ = std::io::copy(&mut input, &mut std::io::sink());
+            reason(&String::from_utf8_lossy(&data))
+        });
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let reader = thread::spawn(move || -> Result<String> {
@@ -324,7 +341,36 @@ impl Worker<'_> {
         let output = reader
             .join()
             .map_err(|_| anyhow::anyhow!("output reader failed"))?;
+        let hint = diagnostics.join().ok().flatten();
+        if result.is_err()
+            && let Some(msg) = hint
+        {
+            anyhow::bail!("{msg}")
+        }
         result?;
         output
     }
+}
+
+// Never persist raw stderr. It can contain signed URLs or local account details.
+fn reason(text: &str) -> Option<&'static str> {
+    let s = text.to_ascii_lowercase();
+    if s.contains("guest page") || s.contains("login required") || s.contains("sign in to") {
+        Some("Site requires sign-in. Refresh Cookie Jar from the signed-in page, then retry.")
+    } else if s.contains("does not appear to have access") {
+        Some("This account does not have access to the full video.")
+    } else if s.contains("http error 403") {
+        Some("Server refused access (HTTP 403). Check sign-in and network access.")
+    } else if s.contains("unsupported url") {
+        Some("yt-dlp does not support this URL.")
+    } else if s.contains("cookie") && s.contains("error") {
+        Some("Could not load cookies. Check the selected profile or cookie file.")
+    } else {
+        None
+    }
+}
+#[test]
+fn safe_diagnostics() {
+    let hint = reason("ERROR: guest page https://example.org/?token=private").unwrap();
+    assert!(hint.contains("sign-in") && !hint.contains("private"));
 }

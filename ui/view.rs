@@ -503,6 +503,20 @@ impl View {
                 .iter()
                 .find(|j| Some(j.id) == self.selected)
                 .unwrap();
+            if j.state == Failed && j.backend == yt_download::Backend::YtDlp && !j.published {
+                let id = j.id;
+                self.button(
+                    c,
+                    r(24., base + 62., left, 34.),
+                    "Retry with Cookie Jar",
+                    Hit::Control(id, Action::RetryWithJar),
+                );
+            }
+            let j = self
+                .jobs
+                .iter()
+                .find(|j| Some(j.id) == self.selected)
+                .unwrap();
             let mut fields = vec![
                 ("Status", format!("{:?}", j.state)),
                 (

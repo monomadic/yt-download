@@ -79,6 +79,9 @@ struct Request {
     profile: Option<String>,
 }
 fn valid_profile(s: &str) -> bool {
+    if s == "configured-jar" {
+        return true;
+    }
     let Some((browser, p)) = s.split_once(':') else {
         return false;
     };

@@ -93,7 +93,13 @@ fn controller(manager: Manager, rx: mpsc::Receiver<Hit>, tx: mpsc::Sender<Update
                         Hit::Run => Ok(true),
                         Hit::Control(id, a) => {
                             manager.control(id, a)?;
-                            Ok(matches!(a, Action::Retry | Action::Again | Action::Resume))
+                            Ok(matches!(
+                                a,
+                                Action::Retry
+                                    | Action::RetryWithJar
+                                    | Action::Again
+                                    | Action::Resume
+                            ))
                         }
                         Hit::Reveal(id) => {
                             if let Some(j) = manager
@@ -396,6 +402,8 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     assert_eq!(view.hit(), Some(Hit::Control(0, Action::Pause)));
     view.filter = 2;
     gpu.capture(&view.draw(896., 560.), &dir.join("held.png"));
+    view.selected = Some(3);
+    gpu.capture(&view.draw(896., 560.), &dir.join("failed.png"));
     view.selected = Some(0);
     gpu.capture(&view.draw(896., 560.), &dir.join("inspector.png"));
     view.draft = Some(Draft::from_info(
