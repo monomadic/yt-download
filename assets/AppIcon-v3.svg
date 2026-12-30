@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#e4fff5"/>
+      <stop offset="0.42" stop-color="#83f2d2"/>
+      <stop offset="1" stop-color="#22cba5"/>
+    </linearGradient>
+    <linearGradient id="bead" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffd9c3"/>
+      <stop offset="0.5" stop-color="#ffb79c"/>
+      <stop offset="1" stop-color="#ef7d86"/>
+    </linearGradient>
+    <linearGradient id="landing" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#72e8c4"/>
+      <stop offset="1" stop-color="#d3fff0"/>
+    </linearGradient>
+  </defs>
+
+  <!-- A loose, continuous ribbon: media enters at the bead and becomes a download. -->
+  <path d="M278 278C385 151 612 163 728 302C804 393 779 530 672 590C617 621 563 626 512 610V744"
+        fill="none" stroke="#071117" stroke-opacity=".28" stroke-width="112" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M278 278C385 151 612 163 728 302C804 393 779 530 672 590C617 621 563 626 512 610V744"
+        fill="none" stroke="url(#ribbon)" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M386 620L512 746L638 620" fill="none" stroke="url(#ribbon)" stroke-width="88" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- The source is a small media bead, deliberately offset from the arrow. -->
+  <circle cx="264" cy="278" r="83" fill="#071117" fill-opacity=".3"/>
+  <circle cx="252" cy="264" r="78" fill="url(#bead)"/>
+  <path d="M233 218L233 310L309 264Z" fill="#fff8f4"/>
+
+  <!-- An open landing curve keeps the symbol light instead of turning it into a box. -->
+  <path d="M322 826C392 882 632 882 702 826" fill="none" stroke="#071117" stroke-opacity=".28" stroke-width="62" stroke-linecap="round"/>
+  <path d="M322 812C392 868 632 868 702 812" fill="none" stroke="url(#landing)" stroke-width="46" stroke-linecap="round"/>
+</svg>
