@@ -1,0 +1,282 @@
+use super::*;
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    os::unix::{fs::MetadataExt, io::AsRawFd, process::CommandExt},
+    process::{Command, Stdio},
+};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub(super) enum Backend {
+    YtDlp,
+    Native,
+}
+
+pub(super) struct Worker<'a> {
+    pub db: &'a Store,
+    pub job: &'a Job,
+    pub lease: &'a File,
+}
+
+pub(super) trait Engine {
+    fn download(&self, w: &Worker) -> Result<State>;
+    fn execute(&self, w: &Worker) -> Result<State> {
+        let j = w.job;
+        if !j.published {
+            ensure!(
+                j.work.is_dir() && !j.work.is_symlink(),
+                "missing private work directory"
+            );
+            let stage = j.work.join("movie.mkv");
+            if !same_file(&stage, &j.dest) {
+                ensure!(!j.dest.try_exists()?, "destination occupied");
+                if self.download(w)? == Archived {
+                    return Ok(Archived);
+                }
+                let mut verify = Command::new("ffprobe");
+                verify
+                    .args([
+                        "-v",
+                        "error",
+                        "-show_entries",
+                        "stream=codec_type",
+                        "-of",
+                        "csv=p=0",
+                    ])
+                    .arg(&stage);
+                let streams = w.command(verify, "output verification failed")?;
+                ensure!(
+                    streams.lines().any(|s| matches!(s, "video" | "audio")),
+                    "output lacks media"
+                );
+            }
+            w.db.job(j.id, true, |job| {
+                ensure!(job.state == Running, "stopped");
+                if !same_file(&stage, &job.dest) {
+                    ensure!(stage.symlink_metadata()?.is_file(), "unsafe staging file");
+                    File::open(&stage)?.sync_all()?;
+                    fs::hard_link(&stage, &job.dest)
+                        .context("cannot publish without overwriting")?;
+                }
+                job.published = true;
+                job.state = Recording;
+                Ok(())
+            })?;
+        }
+        let (path, id) = w.db.job(j.id, false, |job| {
+            Ok((job.archive.clone(), job.identity.clone()))
+        })?;
+        ensure!(
+            same_file(&j.work.join("movie.mkv"), &j.dest),
+            "published movie missing or replaced"
+        );
+        if let (Some(p), Some(id)) = (path, id) {
+            archive::check(&p, &id, &[], true)
+                .context("movie published, retry archive recording")?;
+        }
+        w.db.job(j.id, true, |job| {
+            job.state = Done;
+            job.progress = None;
+            Ok(())
+        })?;
+        // Only remove our own private staging directory after durable completion.
+        if same_file(&j.work.join("movie.mkv"), &j.dest) {
+            let _ = fs::remove_file(j.work.join("movie.mkv"));
+            if j.backend == Backend::Native {
+                let _ = fs::remove_file(j.work.join("partial.mkv"));
+            }
+            let _ = fs::remove_dir(&j.work);
+        }
+        Ok(Done)
+    }
+}
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((a.symlink_metadata(),b.symlink_metadata()),(Ok(a),Ok(b)) if a.is_file() && b.is_file() && a.dev()==b.dev() && a.ino()==b.ino())
+}
+
+fn ytdlp() -> Command {
+    let mut c = Command::new("yt-dlp");
+    c.args([
+        "--ignore-config",
+        "--no-cache-dir",
+        "--no-playlist",
+        "--playlist-end",
+        "1",
+        "--no-warnings",
+        "--no-colors",
+    ]);
+    c
+}
+const META: &str = "%(.{id,extractor_key,title,_old_archive_ids,format_id,duration})j";
+pub(super) fn inspect(url: &str) -> Result<()> {
+    let out = ytdlp()
+        .args([
+            "--simulate",
+            "--print",
+            META,
+            "--print",
+            "%(formats.:.{format_id,ext,width,height,acodec,vcodec})j",
+            "--",
+            url,
+        ])
+        .output()?;
+    ensure!(out.status.success(), "yt-dlp inspection failed");
+    for line in String::from_utf8(out.stdout)?.lines() {
+        println!("{}", serde_json::from_str::<Value>(line)?)
+    }
+    Ok(())
+}
+fn identity(v: &Value) -> Result<String> {
+    let key = v["extractor_key"].as_str().context("missing extractor")?;
+    let id = v["id"].as_str().context("missing media ID")?;
+    ensure!(
+        !key.is_empty()
+            && !id.is_empty()
+            && !id.contains(['\r', '\n'])
+            && !key.contains(char::is_whitespace),
+        "invalid media identity"
+    );
+    Ok(format!("{} {id}", key.to_lowercase()))
+}
+impl Engine for Backend {
+    fn download(&self, w: &Worker) -> Result<State> {
+        let j = w.job;
+        match self {
+            Backend::Native => {
+                let part = j.work.join("partial.mkv");
+                let mut cmd = Command::new(env::current_exe()?);
+                if part.exists() {
+                    cmd.arg("resume").arg(&part);
+                } else {
+                    cmd.args(["start", &j.url]).arg(&part).arg("100");
+                }
+                w.command(cmd, "native transfer failed")?;
+                let mut cmd = Command::new(env::current_exe()?);
+                cmd.arg("finish").arg(part).arg(j.work.join("movie.mkv"));
+                w.command(cmd, "native finalisation failed")?;
+            }
+            Backend::YtDlp => {
+                let base = || {
+                    let mut c = ytdlp();
+                    if let Some(f) = &j.format {
+                        c.arg("-f").arg(f);
+                    }
+                    if let Some(b) = &j.browser {
+                        c.arg("--cookies-from-browser").arg(b);
+                    }
+                    c
+                };
+                let archive = archive::configured()?;
+                let mut probe = base();
+                probe.args(["--simulate", "--print", META, "--", &j.url]);
+                let data: Value =
+                    serde_json::from_str(w.command(probe, "yt-dlp extraction failed")?.trim())
+                        .context("invalid extraction result")?;
+                let id = identity(&data)?;
+                let old: Vec<String> =
+                    serde_json::from_value(data["_old_archive_ids"].clone()).unwrap_or_default();
+                ensure!(
+                    j.identity.as_ref().is_none_or(|prev| prev == &id),
+                    "media identity changed"
+                );
+                w.db.job(j.id, true, |job| {
+                    job.title = data["title"].as_str().map(String::from);
+                    job.identity = Some(id.clone());
+                    job.archive = archive.clone();
+                    Ok(())
+                })?;
+                if !j.again
+                    && let Some(path) = archive
+                    && archive::check(&path, &id, &old, false)
+                        .context("cannot read configured archive")?
+                {
+                    return Ok(Archived);
+                }
+                let mut cmd = base();
+                cmd.current_dir(&j.work).args([
+                    "--continue", "--no-overwrites", "--no-simulate",
+                    "--merge-output-format", "mkv", "--remux-video", "mkv",
+                    "--output", "movie.%(ext)s", "--newline", "--progress",
+                    "--progress-delta", "0.5", "--progress-template",
+                    "download:PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.speed)s %(progress.eta)s",
+                    "--print", "after_move:%(.{id,extractor_key})j", "--", &j.url,
+                ]);
+                let final_info = w.command(cmd, "yt-dlp download or remux failed")?;
+                let final_data: Value =
+                    serde_json::from_str(final_info.trim()).context("missing yt-dlp completion")?;
+                ensure!(identity(&final_data)? == id, "download identity changed");
+            }
+        }
+        Ok(Running)
+    }
+}
+impl Worker<'_> {
+    fn command(&self, mut cmd: Command, error: &'static str) -> Result<String> {
+        let id = self.job.id;
+        let running = || self.db.job(id, false, |j| Ok(j.state == Running));
+        ensure!(running()?, "stopped");
+        cmd.stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .stdout(Stdio::piped())
+            .process_group(0);
+        let fd = self.lease.as_raw_fd();
+        // Keep the runner lease alive in the child if the manager is killed.
+        // SAFETY: only async-signal-safe fcntl is called before exec.
+        unsafe {
+            cmd.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.spawn().context(error)?;
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let reader = thread::spawn(move || -> Result<String> {
+            let mut output = String::new();
+            for line in BufReader::new(stdout).lines() {
+                let line = line?;
+                if let Some(progress) = line.strip_prefix("PROGRESS ") {
+                    let _ = tx.send(progress.to_owned());
+                } else {
+                    ensure!(
+                        output.len() + line.len() < 1024 * 1024,
+                        "excessive command output"
+                    );
+                    output.push_str(&line);
+                    output.push('\n');
+                }
+            }
+            Ok(output)
+        });
+        let result = (|| -> Result<()> {
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    ensure!(status.success(), "{error} ({status})");
+                    return Ok(());
+                }
+                ensure!(running()?, "stopped");
+                if let Some(p) = rx.try_iter().last() {
+                    self.db.job(id, true, |j| {
+                        j.progress = Some(p);
+                        Ok(())
+                    })?;
+                }
+                thread::sleep(Duration::from_millis(150));
+            }
+        })();
+        if result.is_err() && child.try_wait()?.is_none() {
+            // SAFETY: the unreaped child is leader of its own process group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            child.wait()?;
+        }
+        let output = reader
+            .join()
+            .map_err(|_| anyhow::anyhow!("output reader failed"))?;
+        result?;
+        output
+    }
+}

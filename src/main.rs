@@ -1,4 +1,5 @@
 //! Loopback experiment for finite MKVs with complete-cluster checkpoints.
+mod manager;
 mod pair;
 use anyhow::{Context, Result, bail, ensure};
 use frontload::mkv::progressive::{self, Slots};
@@ -268,6 +269,9 @@ fn transfer(agent: &ureq::Agent, stream: &mut Stream, stop: u64) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "queue") {
+        return manager::cli(&args[1..]);
+    }
     let agent = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(Duration::from_secs(10))

@@ -1,0 +1,85 @@
+# yt-download
+
+Headless Rust download manager for macOS. Build with Cargo and a sibling
+`../frontload` checkout. Put yt-dlp, ffmpeg and ffprobe on PATH.
+
+```sh
+cargo build --locked
+bin=./target/debug/yt-download
+"$bin" queue inspect "$URL"
+"$bin" queue add "$URL" "$HOME/Downloads/movie.mkv"
+"$bin" queue add "$OTHER_URL" "$HOME/Downloads/other.mkv" --format 'bv*+ba/b' --cookies-from-browser chrome
+"$bin" queue run 2
+```
+
+Use public, stable HTTP(S) page URLs for media you may download. The private
+queue stores the submitted URL verbatim, including any query parameters.
+Avoid signed links and secrets. Browser access is opt-in. The queue stores
+the browser selector, never a cookie export. Inspection prints metadata and
+formats as two JSON lines. Each job handles one item.
+
+## Controls
+
+Run these in a second terminal. Use the numeric ID printed by add.
+
+```sh
+./target/debug/yt-download queue list
+./target/debug/yt-download queue pause 1
+./target/debug/yt-download queue resume 1
+./target/debug/yt-download queue cancel 2
+./target/debug/yt-download queue retry 2
+./target/debug/yt-download queue again 3
+```
+
+The runner drains the queue and exits when idle. Start it again after
+adding or resuming jobs if it has exited. The worker limit defaults to two
+and accepts 1–16. List shows job ID, state, engine, destination, then
+yt-dlp's current transfer bytes, total bytes, bytes/second and ETA in seconds
+when available. These numbers can reset between audio and video.
+
+Pause and cancel stop the child process group and preserve staging files.
+Resume requeues paused jobs. Retry requeues failed or cancelled jobs.
+Continuing from the last byte depends on yt-dlp and the server. After a
+crash, rerun the queue once any surviving child has released its lease.
+The runner reclaims interrupted jobs. Output goes into a private sibling
+directory until ffprobe finds an audio or video stream. Publication requires
+hard links and refuses existing destinations. Keep staging directories
+until completion, including when archive recording fails.
+
+Queue state lives in `~/.config/yt-download/queue.json` or the directory
+selected by `YT_DOWNLOAD_HOME`. State changes use a file lock and atomic
+replacement. The queue is local to this machine.
+
+## Archive
+
+The runner queries yt-dlp's Python configuration for the archive setting
+from its current working directory. The download commands ignore other
+user settings. The helper tries the Python interpreter in the yt-dlp
+launcher, then python3 if no interpreter is identified. With a standalone
+binary, set `YT_DOWNLOAD_PYTHON` to a Python with yt_dlp installed or set
+`YT_DOWNLOAD_ARCHIVE` to the archive path. An empty override disables it.
+An unavailable helper fails the job explicitly.
+
+An archive hit sets Archived. Use again to download anyway. After publication
+the runner locks the archive, checks again and appends the canonical ID once.
+If this fails, repair access to the original archive path and retry the job.
+Recording resumes without contacting the site. Concurrent jobs for the same
+media can both transfer before either has recorded completion.
+
+## Engines and tests
+
+The default yt-dlp backend uses its normal partial files, format selection
+and MKV remuxing. It does not yet produce portable Frontload checkpoints.
+The experimental native backend accepts `queue add URL FILE.mkv --native`
+only for the single-input loopback MKV fixtures. The separate-stream native
+experiment still uses the original pair command. See [TASKS.md](TASKS.md)
+for limitations and [PROPOSAL.md](PROPOSAL.md) for the planned app.
+
+```sh
+python3 -B tests/manager.py
+python3 -B tests/portable.py
+python3 -B tests/paired.py
+```
+
+These tests use isolated synthetic media and loopback HTTP. The manager
+test needs an importable yt_dlp in the helper environment.

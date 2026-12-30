@@ -110,9 +110,12 @@ as a reference for recovering when an editor reuses the reserved Void space.
 
 ## 4. App and archive
 
-- [ ] Persist a multi-job queue atomically. Implement pause, resume, cancel, retry, collision protection and independent post-processing failures.
-- [ ] Query yt-dlp through a Python helper for the effective archive path. Test configuration overrides, disabled archives and standalone binaries without an importable module. Limit JSON output to the archive setting.
-- [ ] Use the configured yt-dlp archive directly. Test external additions, legacy IDs, locked append, disabled archives, offline cloud storage, failures and explicit redownload with isolated fixtures.
+- [x] Headless queue with atomic JSON replacement, bounded parallel jobs, pause, resume, cancel, retry, runner crash recovery and no-clobber publication on hard-link volumes.
+- [x] Add installed yt-dlp and native single-input fixture engines. Inspect formats, accept format and browser selectors and report transfer progress. See [README.md](README.md).
+- [x] Read the configured yt-dlp archive via Python, handle overrides, check legacy IDs and support explicit redownload. Lock and append after publication. Retry failed recording offline.
+- [x] Exercise live range resume, concurrent downloads, a killed runner, archive hits and destination collisions with isolated fixtures in `tests/manager.py`.
+- [ ] Validate public HTTPS sites, authenticated browser sessions, standalone yt-dlp installs, cloud archive failures and concurrent external writers.
+- [ ] Support native paired jobs, independent post-processing retries, playback metrics and publication on volumes without hard links.
 - [ ] Build Figleaf queue, inspector, shortcuts and preview. Exercise controls headlessly and inspect fresh offscreen captures.
 - [ ] Add Chrome native messaging, profile selection and duplicate feedback. Test isolated browser authentication, extension identity and credential redaction.
 - [ ] Explore Switchblade availability display and seek priority, Bonbon resume action and progressive MP4.
