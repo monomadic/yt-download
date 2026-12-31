@@ -255,7 +255,7 @@ fn caption_stays_below_the_picture_and_clear_of_file_actions() {
                 let frame = v.draw(w, h, &mut text);
                 let mut bottom = None;
                 let mut heading = None;
-                for item in frame.items() {
+                for item in frame.live.items() {
                     match item {
                         Item::Shape(shape)
                             if shape.rect.w >= 480.
@@ -439,6 +439,44 @@ fn embedded_playback() {
     v.draw(WIDE[0], WIDE[1], &mut text);
     assert_eq!(v.hit(), Some(Hit::Seek(2)));
     shot(&mut v, WIDE, "hover");
+
+    // Reusing a layout must still update the transport and preserve hit order.
+    let [w, h] = WIDE;
+    let playing = v.draw(w, h, &mut text);
+    let at = v.player.as_ref().unwrap().state.position;
+    wait(&mut v, |p| p.position > at + 0.1);
+    let next = v.playback_frame(w, h, &mut text);
+    assert!(std::rc::Rc::ptr_eq(
+        playing.base.as_ref().unwrap(),
+        next.base.as_ref().unwrap(),
+    ));
+    assert!(playing.live != next.live);
+    assert_eq!(v.hit(), Some(Hit::Seek(2)));
+    assert!(next == v.draw(w, h, &mut text));
+
+    // A transfer update changes only the live items. Resizing or
+    // changing the row itself must refresh the cached content as well.
+    let jobs = v.jobs.clone();
+    let mut running = job(3, State::Running);
+    let mut update = |v: &mut View, row: Snapshot| {
+        let mut list = jobs.clone();
+        list.push(row);
+        v.set_jobs(list);
+        v.playback_frame(w, h, &mut text)
+    };
+    let a = update(&mut v, running.clone());
+    running.progress.as_mut().unwrap().bytes += 1;
+    let b = update(&mut v, running.clone());
+    assert!(a.base.is_some() && a.base == b.base && a.live != b.live);
+    running.state = State::Failed;
+    let failed = update(&mut v, running);
+    assert!(failed.base != b.base);
+    let [small_w, small_h] = crate::PREVIEW_LEAST;
+    let small = v.playback_frame(small_w, small_h, &mut text);
+    assert!(small.base != failed.base);
+    assert!(small == v.draw(small_w, small_h, &mut text));
+    v.set_jobs(jobs);
+    v.playback_frame(w, h, &mut text);
     v.mouse = (720., 125.);
     assert_eq!(v.hit(), Some(Hit::Playback(2)));
 
@@ -462,7 +500,8 @@ fn embedded_playback() {
         ));
         assert!(current.muted && !current.paused);
         if entering {
-            assert_eq!(canvas.items().len(), 2); // black background and video only
+            assert!(canvas.base.is_none());
+            assert_eq!(canvas.live.items().len(), 2); // black background and video only
             v.mouse = (100., 100.);
             assert_eq!(v.hit(), Some(Hit::Playback(2)));
             shot(&mut v, full, "fullscreen");

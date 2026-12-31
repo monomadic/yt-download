@@ -2,7 +2,7 @@
 
 Rust download manager for macOS. Build with Cargo and the Xcode command line
 tools. Cargo fetches Frontload and frontload-containers at the same pinned
-Git revision. The UI also uses the sibling `../figleaf` checkout. Put yt-dlp
+Git revision. The UI pins Figleaf separately. Put yt-dlp
 on PATH for extraction and see [Archive](#archive) for Python configuration.
 No FFmpeg, ffprobe or Frontload executable is required at runtime.
 
@@ -167,7 +167,7 @@ test needs an importable yt_dlp in the helper environment.
 
 ## Figleaf desktop client
 
-On macOS with the sibling `../figleaf` checkout, run
+On macOS, run
 `cargo run --features ui --bin yt-download-ui`. The window shares the CLI
 queue. Waiting downloads start by themselves, two at a time.
 
@@ -240,7 +240,7 @@ frame of the movie.
 
 The window is drawn with figleaf from the Figma design named in
 [ui/design/mod.rs](ui/design/mod.rs), whose modules figleaf's exporter wrote.
-Do not edit them. `ui/view.rs` arranges them.
+Do not edit them. `ui/view.rs` arranges them. See the [playback benchmark](tests/preview-performance.md) for the cached preview results and method.
 
 Run `python3 -B tests/preview.py` to test artwork on loopback and
 `python3 -B tests/playback.py` for inline video and audio-only playback with

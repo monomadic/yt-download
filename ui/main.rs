@@ -268,7 +268,9 @@ impl App {
         let start = Instant::now();
         let size = w.inner_size().to_logical::<f32>(w.scale_factor());
         let gpu = self.gpu.as_mut().unwrap();
-        let canvas = self.view.draw(size.width, size.height, &mut gpu.text);
+        let canvas = self
+            .view
+            .playback_frame(size.width, size.height, &mut gpu.text);
         if gpu.draw(&canvas, w)
             && let Some(p) = &mut self.view.player
         {
@@ -408,6 +410,9 @@ impl ApplicationHandler for App {
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let news = self.receive();
+        if news {
+            self.view.invalidate_layout();
+        }
         self.view.follow_preview(Instant::now());
         let playback_changed = self.view.refresh_player();
         if self.view.fullscreen && self.view.player.is_none() {
@@ -501,6 +506,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(_) => {}
             _ => return,
         }
+        self.view.invalidate_layout();
         w.request_redraw();
     }
 }

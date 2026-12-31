@@ -1,10 +1,11 @@
 mod text;
+use crate::view::Frame;
 use figleaf::{
     Canvas,
-    render::Renderer,
+    render::{CachedLayer, Renderer},
     text::{Axis, FontSource, coretext::CoreText},
 };
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 use text::Fonts;
 use wgpu::*;
 use winit::window::Window;
@@ -12,6 +13,7 @@ pub struct Gpu {
     device: Device,
     queue: Queue,
     renderer: Renderer,
+    base: CachedLayer<Rc<Canvas>>,
     pub text: Fonts,
     surface: Option<(Surface<'static>, SurfaceConfiguration)>,
 }
@@ -69,21 +71,48 @@ impl Gpu {
             (s, config)
         });
         let renderer = Renderer::new(&device, format);
+        // Compile pipelines before the autoplay probe times its first frame.
+        // The cached texture itself is allocated on the first inline frame.
+        let base = CachedLayer::new(&device, format);
         let text = Fonts::new(fonts());
         Self {
             device,
             queue,
             renderer,
+            base,
             text,
             surface,
         }
     }
-    fn paint(&mut self, c: &Canvas, size: [u32; 2], scale: f32, tex: &Texture) {
+    fn paint(&mut self, c: &Frame, size: [u32; 2], scale: f32, tex: &Texture) {
+        if let Some(canvas) = &c.base {
+            self.base
+                .prepare(
+                    &self.device,
+                    &self.queue,
+                    canvas,
+                    size,
+                    scale,
+                    &mut self.text,
+                    |key| Ok((**key).clone()),
+                )
+                .unwrap();
+        }
         self.renderer
-            .prepare(&self.device, &self.queue, c, size, scale, &mut self.text)
+            .prepare(
+                &self.device,
+                &self.queue,
+                &c.live,
+                size,
+                scale,
+                &mut self.text,
+            )
             .unwrap();
         let view = tex.create_view(&Default::default());
         let mut encoder = self.device.create_command_encoder(&Default::default());
+        if c.base.is_some() {
+            self.base.refresh(&mut encoder, Color::TRANSPARENT);
+        }
         {
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
@@ -97,11 +126,14 @@ impl Gpu {
                 })],
                 ..Default::default()
             });
+            if c.base.is_some() {
+                self.base.draw(&mut pass);
+            }
             self.renderer.draw(&mut pass);
         }
         self.queue.submit([encoder.finish()]);
     }
-    pub fn draw(&mut self, c: &Canvas, w: &Window) -> bool {
+    pub fn draw(&mut self, c: &Frame, w: &Window) -> bool {
         let size = w.inner_size();
         if size.width == 0 || size.height == 0 {
             return false;
@@ -128,7 +160,7 @@ impl Gpu {
         self.queue.present(frame);
         true
     }
-    pub fn offscreen(&mut self, c: &Canvas, size: [f32; 2]) -> Texture {
+    pub fn offscreen(&mut self, c: &Frame, size: [f32; 2]) -> Texture {
         let scale = 2.;
         let [width, height] = size.map(|v| (v * scale) as u32);
         let extent = Extent3d {
@@ -152,9 +184,16 @@ impl Gpu {
             "{:?}",
             self.renderer.problems()
         );
+        if c.base.is_some() {
+            assert!(
+                self.base.problems().is_empty(),
+                "{:?}",
+                self.base.problems()
+            );
+        }
         texture
     }
-    pub fn capture(&mut self, c: &Canvas, size: [f32; 2], path: &std::path::Path) {
+    pub fn capture(&mut self, c: &Frame, size: [f32; 2], path: &std::path::Path) {
         let texture = self.offscreen(c, size);
         let extent = texture.size();
         let (width, height) = (extent.width, extent.height);

@@ -13,7 +13,7 @@ use figleaf::{
     paint::{Align, Item, StrokeAlign},
     text::{Backend, TextTruncation},
 };
-use std::{collections::HashMap, path::PathBuf, time::Instant};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, time::Instant};
 use yt_download::{Action, Browser, LogLine, Snapshot, State::*};
 
 // The design's colour tokens.
@@ -109,8 +109,27 @@ impl Adding {
         }
     }
 }
+/// Only an inline video frame has a base. Other views use a single pass.
+#[derive(PartialEq)]
+pub struct Frame {
+    pub base: Option<Rc<Canvas>>,
+    pub live: Canvas,
+}
+
+struct PreviewLayout {
+    progress: Canvas,
+    base: Rc<Canvas>,
+    window: [f32; 2],
+    minute: u64,
+    id: u64,
+    pixels: [u32; 2],
+    art: Rect,
+    hits: usize,
+}
+
 #[derive(Default)]
 pub struct View {
+    layout: Option<PreviewLayout>,
     pub jobs: Vec<Snapshot>,
     pub covers: HashMap<u64, Image>,
     pub picture: Option<(u64, Image)>,
@@ -484,6 +503,7 @@ impl View {
         self.contains(r)
     }
     pub fn set_jobs(&mut self, mut jobs: Vec<Snapshot>) {
+        self.invalidate_layout();
         // Work in progress in the order it will run, everything else newest first.
         jobs.sort_by_key(|j| {
             let rank = match j.state {
@@ -639,7 +659,47 @@ impl View {
             (400. + (w - 1040.) * 0.1).min(480.)
         }
     }
-    pub fn draw(&mut self, w: f32, h: f32, text: &mut dyn Backend) -> Canvas {
+    /// Controller updates and input invalidate both the layout and its hit map.
+    pub fn invalidate_layout(&mut self) {
+        self.layout = None;
+    }
+
+    pub fn playback_frame(&mut self, w: f32, h: f32, text: &mut dyn Backend) -> Frame {
+        if let Some(layout) = &self.layout
+            && let Some(player) = &self.player
+            && !self.fullscreen
+            && layout.id == player.id
+            && layout.window == [w, h]
+            && layout.minute == self.now / 60
+            && player
+                .state
+                .frame
+                .as_ref()
+                .is_some_and(|img| img.size == layout.pixels)
+        {
+            return self.video_frame();
+        }
+        self.draw(w, h, text)
+    }
+
+    fn video_frame(&mut self) -> Frame {
+        let layout = self.layout.as_ref().unwrap();
+        let (base, art, id) = (layout.base.clone(), layout.art, layout.id);
+        let state = self.player.as_ref().unwrap().state.clone();
+        let mut live = layout.progress.clone();
+        draw_frame(&mut live, art, state.frame.as_ref());
+        artwork_shadow(&mut live, art);
+        // The transport is last in the hit map, including on the first frame.
+        self.hits.truncate(layout.hits);
+        self.video_targets(&mut live, art, id, Some(&state));
+        Frame {
+            base: Some(base),
+            live,
+        }
+    }
+
+    pub fn draw(&mut self, w: f32, h: f32, text: &mut dyn Backend) -> Frame {
+        self.invalidate_layout();
         self.hits.clear();
         let mut c = Canvas::new();
         if self.fullscreen
@@ -654,11 +714,26 @@ impl View {
                 state.frame.as_ref().or_else(|| self.poster(id)),
             );
             self.video_targets(&mut c, art, id, Some(&state));
-            return c;
+            return Frame {
+                base: None,
+                live: c,
+            };
         }
+        let video = self.player.as_ref().and_then(|p| {
+            let image = p.state.frame.as_ref()?;
+            (self.preview
+                && self.adding.is_none()
+                && self
+                    .selected()
+                    .is_some_and(|j| j.id == p.id && j.state == Done))
+            .then_some((p.id, image.size))
+        });
+        // Live transfer labels and bars do not overlap the rest of the row.
+        // Separate them so a progress tick never invalidates the whole window.
+        let mut progress = Canvas::new();
         // The only thing behind everything else, so nothing may paint it twice.
         c.shape(Shape::rect(Rect::new(0., 0., w, h)).fill(hexa(WINDOW)));
-        self.header(&mut c, w);
+        self.header(&mut c, w, video.map(|_| &mut progress));
         let notice = if self.message.is_empty() { 0. } else { NOTICE };
         let (top, bottom) = (HEADER, h - FOOTER - notice);
         self.split = if self.preview {
@@ -667,25 +742,44 @@ impl View {
             w
         };
         let queue = Rect::new(0., top, self.split, bottom - top);
+        let pane = Rect::new(self.split, top, w - self.split, queue.h);
+        let video =
+            video.map(|(id, pixels)| (id, pixels, Self::art_bounds(pane, Some(pixels), true)));
         let all = Rect { w, ..queue };
         c.shape(Shape::rect(all).fill(hexa(QUEUE_TINT)));
         if self.jobs.is_empty() && self.adding.is_none() {
             self.empty(&mut c, all, text);
         } else {
-            self.queue(&mut c, queue, text);
+            self.queue(&mut c, queue, text, video.map(|_| &mut progress));
             if self.preview {
-                let pane = Rect::new(self.split, top, w - self.split, queue.h);
                 c.shape(Shape::rect(pane).fill(hexa(PREVIEW_TINT)));
-                self.pane(&mut c, pane, text);
+                self.pane(&mut c, pane, text, video.map(|(_, _, art)| art));
             }
         }
         if notice > 0. {
             self.notice(&mut c, Rect::new(0., bottom, w, notice), text);
         }
         self.footer(&mut c, w, h, text);
-        c
+        if let Some((id, pixels, art)) = video {
+            self.layout = Some(PreviewLayout {
+                base: Rc::new(c),
+                window: [w, h],
+                minute: self.now / 60,
+                id,
+                pixels,
+                art,
+                progress,
+                hits: self.hits.len(),
+            });
+            self.video_frame()
+        } else {
+            Frame {
+                base: None,
+                live: c,
+            }
+        }
     }
-    fn header(&mut self, c: &mut Canvas, w: f32) {
+    fn header(&mut self, c: &mut Canvas, w: f32, progress: Option<&mut Canvas>) {
         // The window's close, minimise and zoom buttons sit left of the title.
         let r = Rect::new(104., 16., 200., 20.);
         c.text(label(r, "Downloads", PRIMARY, 15., SEMIBOLD));
@@ -701,7 +795,9 @@ impl View {
         if total > 0. {
             let r = Rect::new(w - 264., 17., 200., 18.);
             let t = label(r, &speed(total), SECONDARY, 13., MEDIUM);
-            c.text(t.align(Align::End, Align::Start));
+            progress
+                .unwrap_or(c)
+                .text(t.align(Align::End, Align::Start));
         }
         let at = [w - 48., 14.];
         let r = Rect::new(at[0], at[1], 28., 24.);
@@ -913,7 +1009,13 @@ impl View {
             text,
         );
     }
-    fn queue(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
+    fn queue(
+        &mut self,
+        c: &mut Canvas,
+        r: Rect,
+        text: &mut dyn Backend,
+        progress: Option<&mut Canvas>,
+    ) {
         let (section_height, row_height) = if self.preview && r.h <= 384. {
             (24., 60.)
         } else {
@@ -953,6 +1055,7 @@ impl View {
         }
         self.offset.0 = self.offset.0.clamp(0., self.offset.1);
         let mut list = Canvas::new();
+        let mut bars = progress.as_ref().map(|_| Canvas::new());
         let first_hit = self.hits.len();
         for (y, place) in places {
             let y = r.y + y - self.offset.0;
@@ -985,6 +1088,7 @@ impl View {
                     let j = self.jobs[i].clone();
                     self.row(
                         &mut list,
+                        bars.as_mut(),
                         &j,
                         Rect::new(r.x + 8., y, r.w - 16., row_height),
                         text,
@@ -1002,10 +1106,21 @@ impl View {
             let bar = Rect::new(r.x + r.w - 5., y + 2., 3., len - 4.);
             list.shape(Shape::rect(bar).radius(1.5).fill(hex(CONTROL)));
         }
+        if let (Some(mut bars), Some(progress)) = (bars, progress) {
+            bars.intersect_clip(Clip::rounded_rect(r, [0.; 4]));
+            progress.append_at(bars, [0., 0.]);
+        }
         list.intersect_clip(Clip::rounded_rect(r, [0.; 4]));
         c.append_at(list, [0., 0.]);
     }
-    fn row(&mut self, c: &mut Canvas, j: &Snapshot, r: Rect, text: &mut dyn Backend) {
+    fn row(
+        &mut self,
+        c: &mut Canvas,
+        progress: Option<&mut Canvas>,
+        j: &Snapshot,
+        r: Rect,
+        text: &mut dyn Backend,
+    ) {
         // While a link is being added nothing in the queue is shown beside it.
         let selected = self.adding.is_none() && self.cursor == Some(j.id);
         if selected {
@@ -1049,9 +1164,13 @@ impl View {
                 title: &title,
                 status: &status,
             };
-            transfer_progress(c, place(36.), row_progress::node::PROGRESS, j, |c| {
-                row_progress::draw_with_layout(c, size, &inputs, [MEDIUM], text)
-            });
+            transfer_progress(
+                progress.unwrap_or(c),
+                place(36.),
+                row_progress::node::PROGRESS,
+                j,
+                |c| row_progress::draw_with_layout(c, size, &inputs, [MEDIUM], text),
+            );
         } else if j.state == Failed {
             let (detail, ..) = trouble(j);
             let inputs = row_failed::Inputs {
@@ -1318,9 +1437,9 @@ impl View {
 
     /// Reserve space below the picture for the caption, actions and inspector.
     /// The poster and decoded frames use the same bounds, including on hover.
-    fn artwork(&self, c: &mut Canvas, r: Rect, image: Option<&Image>, playable: bool) -> Rect {
+    fn art_bounds(r: Rect, image: Option<[u32; 2]>, playable: bool) -> Rect {
         let h = if playable {
-            match image.map(|img| img.size) {
+            match image {
                 Some([w, h]) if w > h => (r.w * h as f32 / w as f32)
                     .ceil()
                     .min(r.h - COMPACT_FILE_DETAILS),
@@ -1331,7 +1450,10 @@ impl View {
             (r.h * 0.46).min(r.h - 232.).max(0.).min(r.w * 9. / 16.)
         }
         .round();
-        let art = Rect { h, ..r };
+        Rect { h, ..r }
+    }
+    fn artwork(&self, c: &mut Canvas, r: Rect, image: Option<&Image>, playable: bool) -> Rect {
+        let art = Self::art_bounds(r, image.map(|img| img.size), playable);
         match image {
             // Static landscape covers fill the artwork slot. Video and portrait
             // posters always show the full frame.
@@ -1341,10 +1463,10 @@ impl View {
             None if !playable => block(c, art, CONTROL),
             _ => draw_frame(c, art, image),
         }
-        c.shape(Shape::rect(art).shadow(Shadow::inner(hexa(0x000000a8), [1., 1.], 9.8)));
+        artwork_shadow(c, art);
         art
     }
-    fn pane(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
+    fn pane(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend, video: Option<Rect>) {
         if let Some(a) = self.adding.take() {
             self.adding = Some(self.add(c, r, a, text));
             return;
@@ -1352,7 +1474,6 @@ impl View {
         let Some(j) = self.selected().cloned() else {
             return;
         };
-        let image = self.poster(j.id);
         let state = match j.state {
             Done => j.finished.map(|t| match clock::day(t, self.now) {
                 day if day.contains(':') => format!("Finished at {day}"),
@@ -1366,12 +1487,14 @@ impl View {
             Some(state) => join(&[Some(host(&j)), length, Some(state)]),
             None => join(&[Some(host(&j)), format(&j), length]),
         };
-        let state = self.player.as_ref().map(|p| p.state.clone());
-        let image = state.as_ref().and_then(|s| s.frame.as_ref()).or(image);
-        let art = self.artwork(c, r, image, j.state == Done);
-        if j.state == Done {
-            self.video_targets(c, art, j.id, state.as_ref());
-        }
+        let art = video.unwrap_or_else(|| {
+            let art = self.artwork(c, r, self.poster(j.id), j.state == Done);
+            if j.state == Done {
+                let state = self.player.as_ref().map(|p| p.state.clone());
+                self.video_targets(c, art, j.id, state.as_ref());
+            }
+            art
+        });
         // Reserve padding, tabs and one complete log line below the facts.
         let compact = r.h - art.h < 272.;
         let mut body = below_artwork(r, art, if compact { 8. } else { 20. });
@@ -1807,6 +1930,9 @@ enum Kind {
     Accent,
     Neutral,
     Small,
+}
+fn artwork_shadow(c: &mut Canvas, art: Rect) {
+    c.shape(Shape::rect(art).shadow(Shadow::inner(hexa(0x000000a8), [1., 1.], 9.8)));
 }
 fn draw_frame(c: &mut Canvas, art: Rect, image: Option<&Image>) {
     block(c, art, 0x000000);

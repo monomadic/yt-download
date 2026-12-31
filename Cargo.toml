@@ -36,7 +36,8 @@ ui = ["dep:libloading", "dep:figleaf", "dep:objc2", "dep:objc2-foundation", "dep
 version = "0.8"
 optional = true
 [dependencies.figleaf]
-path = "../figleaf"
+git = "https://github.com/monomadic/figleaf"
+rev = "ccd429f21192bf5442f410b23cebb48ad7876a1c"
 features = ["wgpu","text-coretext"]
 optional = true
 [dependencies.objc2]
