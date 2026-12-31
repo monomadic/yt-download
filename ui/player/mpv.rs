@@ -8,7 +8,7 @@ use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     path::Path,
     ptr::{null, null_mut},
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
 };
 
 type Handle = *mut c_void;
@@ -82,6 +82,7 @@ pub(super) struct Decoder {
     client: Handle,
     renderer: Handle,
     display: [f64; 2],
+    frames: FrameBuffers,
 }
 impl Drop for Decoder {
     fn drop(&mut self) {
@@ -112,6 +113,7 @@ impl Decoder {
                 client,
                 renderer: null_mut(),
                 display: [0.; 2],
+                frames: FrameBuffers::default(),
             };
             for (key, value) in [
                 (c"config", c"no"),
@@ -133,6 +135,9 @@ impl Decoder {
                     FAILED
                 );
             }
+            // The preview is capped at 720p. Avoid waking a conversion worker
+            // per core. Older builds without zimg keep their default scaler.
+            let _ = (api.option)(client, c"zimg-threads".as_ptr(), c"1".as_ptr());
             ensure!((api.initialize)(client) >= 0, FAILED);
             let mut params = [
                 Param(1, c"sw".as_ptr().cast_mut().cast()),
@@ -215,7 +220,7 @@ impl Decoder {
         Ok(changed)
     }
 
-    fn frame(&self, w: f64, h: f64) -> Result<Image> {
+    fn frame(&mut self, w: f64, h: f64) -> Result<Image> {
         let scale = (1280. / w).min(720. / h).min(1.);
         let size = [
             (w * scale).round().clamp(1., 1280.) as u32,
@@ -223,7 +228,8 @@ impl Decoder {
         ];
         let mut dimensions = size.map(|n| n as c_int);
         let mut stride = size[0] as usize * 4;
-        let mut pixels = vec![0u8; stride * size[1] as usize];
+        let buffer = self.frames.acquire(stride * size[1] as usize);
+        let pixels = Arc::get_mut(buffer).expect("exclusive decoder buffer");
         ensure!(pixels.as_ptr().cast::<u32>().is_aligned(), FAILED);
         // MPV_RENDER_PARAM_SW_SIZE, SW_FORMAT, SW_STRIDE and SW_POINTER.
         let mut params = [
@@ -238,9 +244,61 @@ impl Decoder {
             unsafe { (self.api.render)(self.renderer, params.as_mut_ptr()) } >= 0,
             FAILED
         );
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel[3] = 255;
-        }
-        Ok(Image::new(size, pixels))
+        set_opaque(pixels);
+        Ok(Image::new(size, buffer.clone()))
     }
+}
+
+// The decoder, latest-frame mailbox and renderer can hold different frames.
+// Only write to storage that has no readers. Never block the decoder if a
+// consumer keeps a snapshot longer than usual.
+#[derive(Default)]
+struct FrameBuffers {
+    slots: [Option<Arc<[u8]>>; 3],
+}
+
+impl FrameBuffers {
+    fn acquire(&mut self, len: usize) -> &mut Arc<[u8]> {
+        for index in 0..self.slots.len() {
+            if let Some(slot) = &mut self.slots[index]
+                && slot.len() == len
+                && Arc::get_mut(slot).is_some()
+            {
+                self.slots.swap(index, 0);
+                return self.slots[0].as_mut().unwrap();
+            }
+        }
+        self.slots.rotate_right(1);
+        // SAFETY: zero is valid for every u8, including rgb0 padding.
+        self.slots[0].insert(unsafe { Arc::<[u8]>::new_zeroed_slice(len).assume_init() })
+    }
+}
+
+fn set_opaque(pixels: &mut [u8]) {
+    // mpv leaves the fourth byte unspecified. Only read the RGB channels.
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        *pixel = [pixel[0], pixel[1], pixel[2], 255];
+    }
+}
+
+#[test]
+fn frame_storage_reuses_only_released_images() {
+    let mut pool = FrameBuffers::default();
+    let mut held = Vec::new();
+    for n in 0..5 {
+        let slot = pool.acquire(3 * 5 * 4);
+        let bytes = Arc::get_mut(slot).unwrap();
+        bytes.fill(n);
+        set_opaque(bytes);
+        held.push(slot.clone());
+    }
+    for (n, bytes) in held.iter().enumerate() {
+        let n = n as u8;
+        assert_eq!(&**bytes, [n, n, n, 255].repeat(15));
+    }
+    let last = held.pop().unwrap();
+    let address = last.as_ptr();
+    drop(last);
+    assert_eq!(pool.acquire(60).as_ptr(), address);
+    assert_eq!(pool.acquire(4).len(), 4);
 }

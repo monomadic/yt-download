@@ -37,7 +37,7 @@ version = "0.8"
 optional = true
 [dependencies.figleaf]
 git = "https://github.com/monomadic/figleaf"
-rev = "ccd429f21192bf5442f410b23cebb48ad7876a1c"
+rev = "777d854c87f86a55dd39413467c1633cba7b5892"
 features = ["wgpu","text-coretext"]
 optional = true
 [dependencies.objc2]

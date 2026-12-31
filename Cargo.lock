@@ -462,7 +462,7 @@ dependencies = [
 [[package]]
 name = "figleaf"
 version = "0.0.1"
-source = "git+https://github.com/monomadic/figleaf?rev=ccd429f21192bf5442f410b23cebb48ad7876a1c#ccd429f21192bf5442f410b23cebb48ad7876a1c"
+source = "git+https://github.com/monomadic/figleaf?rev=777d854c87f86a55dd39413467c1633cba7b5892#777d854c87f86a55dd39413467c1633cba7b5892"
 dependencies = [
  "tiny-skia-path",
  "wgpu",

@@ -240,7 +240,10 @@ frame of the movie.
 
 The window is drawn with figleaf from the Figma design named in
 [ui/design/mod.rs](ui/design/mod.rs), whose modules figleaf's exporter wrote.
-Do not edit them. `ui/view.rs` arranges them. See the [playback benchmark](tests/preview-performance.md) for the cached preview results and method.
+Do not edit them. `ui/view.rs` arranges them. See the
+[static UI cache benchmark](tests/preview-performance.md) and the
+[decoder and texture upload benchmark](tests/upload-performance.md)
+for paired measurements with the preview playing and the queue visible.
 
 Run `python3 -B tests/preview.py` to test artwork on loopback and
 `python3 -B tests/playback.py` for inline video and audio-only playback with
