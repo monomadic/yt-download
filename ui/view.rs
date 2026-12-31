@@ -4,6 +4,7 @@
 use crate::{
     clock,
     design::{self, *},
+    player::{Control, Playback, Player},
     preview::{self, Draft},
 };
 use figleaf::{
@@ -69,6 +70,9 @@ pub enum Hit {
     Remove(u64),
     /// Remove everything listed as finished.
     Clear,
+    Playback(u64),
+    Seek(u64),
+    Mute(u64),
     Open(u64),
     Reveal(u64),
     Details(bool),
@@ -107,6 +111,9 @@ pub struct View {
     pub jobs: Vec<Snapshot>,
     pub covers: HashMap<u64, Image>,
     pub picture: Option<(u64, Image)>,
+    pub player: Option<Player>,
+    pub scrubbing: bool,
+    seek: (f32, f32),
     pub sizes: HashMap<u64, u64>,
     pub log: Option<(u64, Vec<LogLine>)>,
     pub inspector: crate::metadata::Inspector,
@@ -433,12 +440,20 @@ impl View {
             self.cursor = jobs.get(at).map(|j| j.id);
         }
         self.jobs = jobs;
+        if let Some(p) = &self.player
+            && !self
+                .selected()
+                .is_some_and(|j| j.id == p.id && j.state == Done && j.destination == p.path)
+        {
+            self.player = None;
+        }
     }
     fn selected(&self) -> Option<&Snapshot> {
         self.jobs.iter().find(|j| Some(j.id) == self.cursor)
     }
     pub fn select(&mut self, id: u64) {
         if self.cursor != Some(id) {
+            self.player = None;
             self.cursor = Some(id);
             self.browsers = false;
             self.log_offset.0 = 0.;
@@ -978,6 +993,132 @@ impl View {
         // After the row's button, which is found first.
         self.hits.push((r, Hit::Select(j.id)));
     }
+    pub fn refresh_player(&mut self) -> bool {
+        let Some(player) = &mut self.player else {
+            return false;
+        };
+        match player.refresh() {
+            Ok(changed) => changed,
+            Err(e) => {
+                self.message = e.to_string();
+                self.player = None;
+                true
+            }
+        }
+    }
+
+    fn seek_fraction(&self) -> f64 {
+        ((self.mouse.0 - self.seek.0) / self.seek.1).clamp(0., 1.) as f64
+    }
+
+    pub fn transport(&mut self, hit: Hit) {
+        let Some(job) = self
+            .selected()
+            .filter(|j| j.state == Done && self.preview && self.adding.is_none())
+        else {
+            return;
+        };
+        let id = job.id;
+        match (hit, &self.player) {
+            (Hit::Playback(clicked), None) if clicked == id => {
+                self.player = Some(Player::start(id, job.destination.clone()));
+            }
+            (Hit::Playback(clicked), Some(p)) if clicked == id => p.send(Control::Toggle),
+            (Hit::Mute(clicked), Some(p)) if clicked == id => p.send(Control::Mute),
+            (Hit::Seek(clicked), Some(p)) if clicked == id && self.seek.1 > 0. => {
+                p.send(Control::Seek(self.seek_fraction() * p.state.duration));
+            }
+            _ => {}
+        }
+    }
+
+    fn controls(&mut self, c: &mut Canvas, art: Rect, id: u64, state: &Playback) {
+        let playing = !state.paused && !state.ended;
+        if !playing || self.contains(art) || self.scrubbing || state.frame.is_none() {
+            let y = art.y + art.h - 38.;
+            c.shape(Shape::rect(Rect::new(art.x, y, art.w, 38.)).fill(hexa(0x101114ea)));
+            let button = Rect::new(art.x + 10., y + 3., 32., 32.);
+            if playing {
+                for x in [button.x + 10., button.x + 18.] {
+                    c.shape(
+                        Shape::rect(Rect::new(x, y + 12., 4., 14.))
+                            .radius(1.)
+                            .fill(hex(PRIMARY)),
+                    );
+                }
+            } else {
+                play(c, button, 26.);
+            }
+            let sound = Rect::new(art.x + art.w - 70., y + 5., 60., 28.);
+            let hover = self.target(sound, Hit::Mute(id));
+            let color = if hover { ACCENT_HOVER } else { PRIMARY };
+            let word = if state.muted { "Unmute" } else { "Mute" };
+            c.text(
+                label(
+                    Rect {
+                        y: y + 11.,
+                        h: 16.,
+                        ..sound
+                    },
+                    word,
+                    color,
+                    12.,
+                    MEDIUM,
+                )
+                .align(Align::Center, Align::Start),
+            );
+            let track = Rect::new(button.x + 96., y + 17., art.w - 240., 4.);
+            self.seek = (track.x, track.w);
+            let duration = state.duration;
+            let position = if self.scrubbing {
+                self.seek_fraction() * duration
+            } else if state.ended {
+                duration
+            } else {
+                state.position
+            };
+            for (x, seconds) in [
+                (track.x - 63., position),
+                (track.x + track.w + 3., duration),
+            ] {
+                c.text(
+                    label(
+                        Rect::new(x, y + 11., 60., 16.),
+                        &clock::length(seconds.floor()),
+                        PRIMARY,
+                        12.,
+                        MEDIUM,
+                    )
+                    .align(Align::Center, Align::Start),
+                );
+            }
+            let fraction = if duration > 0. {
+                self.target(
+                    Rect::new(track.x - 4., y + 5., track.w + 8., 28.),
+                    Hit::Seek(id),
+                );
+                (position / duration).clamp(0., 1.) as f32
+            } else {
+                0.
+            };
+            progress(c, track, fraction, false);
+            if duration > 0. {
+                c.shape(
+                    Shape::rect(Rect::new(
+                        track.x + fraction * track.w - 5.,
+                        y + 14.,
+                        10.,
+                        10.,
+                    ))
+                    .radius(5.)
+                    .fill(hex(PRIMARY)),
+                );
+            }
+        }
+        // More specific hit targets above take precedence.
+        self.target(art, Hit::Playback(id));
+    }
+
     /// The picture across the top of the preview, with the title over it.
     /// Returns the space left below.
     fn artwork(
@@ -987,15 +1128,20 @@ impl View {
         image: Option<&Image>,
         title: &str,
         source: &str,
+        playable: bool,
     ) -> Rect {
         let details = self.adding.is_none()
             && self.inspector.id.is_some()
             && self.inspector.id == self.cursor;
-        let h = if details {
+        let h = if self.player.is_some() {
+            // Leave room for the file actions, inspector tabs and two rows.
+            r.h - 238.
+        } else if details {
             (r.h * 0.36).min(r.h - 306.).max(64.)
         } else {
             (r.h * 0.46).min(r.h - 232.)
         }
+        .max(if playable { 116. } else { 0. })
         .min(r.w * 9. / 16.)
         .round();
         let art = Rect { h, ..r };
@@ -1007,13 +1153,17 @@ impl View {
         } else {
             block(c, art, CONTROL);
         }
+        let body = Rect::new(r.x + 20., r.y + h + 20., r.w - 40., r.h - h - 40.);
+        if self.player.is_some() {
+            return body;
+        }
         let shade = Rect::new(r.x, r.y + h - 57., r.w, 57.);
         c.shape(Shape::rect(shade).fill(hexa(SCRIM)));
         let line = Rect::new(r.x + 20., r.y + h - 51., r.w - 40., 22.);
         c.text(label(line, title, PRIMARY, 17., SEMIBOLD));
         let line = Rect::new(r.x + 20., r.y + h - 26., r.w - 40., 16.);
         c.text(label(line, source, PRIMARY, 12., REGULAR));
-        Rect::new(r.x + 20., r.y + h + 20., r.w - 40., r.h - h - 40.)
+        body
     }
     fn pane(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
         if let Some(a) = self.adding.take() {
@@ -1038,11 +1188,32 @@ impl View {
             Some(state) => join(&[Some(host(&j)), length, Some(state)]),
             None => join(&[Some(host(&j)), format(&j), length]),
         };
-        let mut body = self.artwork(c, r, image, &name(&j), &source);
+        let state = self.player.as_ref().map(|p| p.state.clone());
+        let image = state.as_ref().and_then(|s| s.frame.as_ref()).or(image);
+        let mut body = self.artwork(c, r, image, &name(&j), &source, j.state == Done);
         if j.state == Done {
             let art = Rect::new(r.x, r.y, r.w, body.y - 20. - r.y);
-            let circle = play(c, art, 48.);
-            self.target(circle, Hit::Open(j.id));
+            match state {
+                Some(state) if state.ready => self.controls(c, art, j.id, &state),
+                Some(_) => {
+                    let line = Rect::new(art.x, art.y + art.h / 2. - 10., art.w, 20.);
+                    c.text(
+                        label(line, "Loading…", PRIMARY, 14., MEDIUM)
+                            .align(Align::Center, Align::Start),
+                    );
+                }
+                None => {
+                    play(
+                        c,
+                        Rect {
+                            h: art.h - 57.,
+                            ..art
+                        },
+                        48.,
+                    );
+                    self.target(art, Hit::Playback(j.id));
+                }
+            }
         }
         let mut y = body.y;
         let mut live = None;
@@ -1342,7 +1513,7 @@ impl View {
     fn add(&mut self, c: &mut Canvas, r: Rect, mut a: Adding, text: &mut dyn Backend) -> Adding {
         let site = a.host.strip_prefix("www.").unwrap_or(&a.host).to_owned();
         let Some(draft) = a.draft.clone() else {
-            let mut body = self.artwork(c, r, None, "Reading the link…", &site);
+            let mut body = self.artwork(c, r, None, "Reading the link…", &site, false);
             let end = [body.x + body.w, body.y];
             self.button(
                 c,
@@ -1360,7 +1531,7 @@ impl View {
             return self.adding.take().unwrap();
         };
         let site = join(&[Some(site), draft.duration.map(clock::length)]);
-        let body = self.artwork(c, r, draft.picture.as_ref(), &draft.title, &site);
+        let body = self.artwork(c, r, draft.picture.as_ref(), &draft.title, &site, false);
         let line = Rect::new(body.x, body.y, body.w, 14.);
         c.text(label(line, "Format", SECONDARY, 11., MEDIUM));
         let top = body.y + 22.;

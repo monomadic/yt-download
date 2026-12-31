@@ -4,6 +4,7 @@ mod controller;
 mod design;
 mod gpu;
 mod metadata;
+mod player;
 mod preview;
 mod settings;
 #[cfg(test)]
@@ -106,6 +107,7 @@ impl App {
             }
             Hit::Paste => {
                 self.reading += 1;
+                self.view.player = None;
                 self.view.adding = Some(Adding::new(self.view.preview));
                 self.show(true);
                 self.send(Task::Read(self.reading, self.view.folder.clone()));
@@ -179,7 +181,11 @@ impl App {
             }
             Hit::Remove(id) => self.send(Task::Remove(id)),
             Hit::Clear => self.send(Task::Clear(self.view.finished())),
-            Hit::Open(id) => self.send(Task::Open(id)),
+            Hit::Playback(_) | Hit::Mute(_) | Hit::Seek(_) => self.view.transport(hit),
+            Hit::Open(id) => {
+                self.view.player = None;
+                self.send(Task::Open(id));
+            }
             Hit::Reveal(id) => self.send(Task::Reveal(id)),
             Hit::Setup => self.send(Task::Setup),
             Hit::Dismiss => {}
@@ -206,6 +212,9 @@ impl App {
             return;
         }
         self.view.preview = preview;
+        if !preview {
+            self.view.player = None;
+        }
         let Some(w) = self.window.clone() else { return };
         let scale = w.scale_factor();
         let size = w.inner_size().to_logical::<f32>(scale);
@@ -345,13 +354,21 @@ impl ApplicationHandler for App {
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let news = self.receive();
+        let playback_changed = self.view.refresh_player();
         self.watch();
         self.view.now = clock::now();
-        if news && let Some(w) = &self.window {
+        if (news || playback_changed)
+            && let Some(w) = &self.window
+        {
             w.request_redraw()
         }
+        let delay = match &self.view.player {
+            Some(p) if !p.state.paused => 12,
+            Some(_) => 50,
+            None => 150,
+        };
         el.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_millis(150),
+            Instant::now() + Duration::from_millis(delay),
         ));
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
@@ -369,10 +386,11 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } => {
                 let old = self.view.hit();
                 self.view.mouse = position.to_logical::<f32>(scale).into();
-                if old == self.view.hit() {
+                if old == self.view.hit() && !self.view.scrubbing {
                     return;
                 }
             }
+            WindowEvent::CursorLeft { .. } => self.view.mouse = (-1., -1.),
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state,
@@ -380,13 +398,15 @@ impl ApplicationHandler for App {
             } => {
                 if state.is_pressed() {
                     self.pressed = self.view.hit();
+                    self.view.scrubbing = matches!(self.pressed, Some(Hit::Seek(_)));
                     if self.pressed.is_none() && self.view.mouse.1 < view::HEADER {
                         let _ = w.drag_window();
                     }
-                } else if let Some(hit) = self.pressed.take()
-                    && self.view.hit() == Some(hit)
-                {
-                    self.action(hit)
+                } else if let Some(hit) = self.pressed.take() {
+                    if self.view.scrubbing || self.view.hit() == Some(hit) {
+                        self.action(hit)
+                    }
+                    self.view.scrubbing = false;
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => self.view.scroll(match delta {

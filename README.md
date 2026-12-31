@@ -171,9 +171,15 @@ On macOS with the sibling `../figleaf` checkout, run
 `cargo run --features ui --bin yt-download-ui`. The window shares the CLI
 queue. Waiting downloads start by themselves, two at a time.
 
-Click a download to show its preview beside the queue: its picture, progress
-or file details, and its log. The button at the top right, Space or Escape
-hides the preview and leaves the queue alone.
+Click a download to show its preview beside the queue. For a finished
+download, click the large picture to play the saved file in place. Click again
+to pause or resume. Move the pointer over the picture to mute or drag the
+timeline. Selecting another download or hiding the preview stops playback.
+The button at the top right, Space or Escape hides the preview.
+
+Inline playback uses Homebrew’s libmpv 2 (`brew install mpv`). The app loads
+it only when you start playback. **Open** and Return still use your default
+player, including when libmpv is unavailable.
 
 | Key | Does |
 |---|---|
@@ -228,7 +234,10 @@ The window is drawn with figleaf from the Figma design named in
 [ui/design/mod.rs](ui/design/mod.rs), whose modules figleaf's exporter wrote.
 Do not edit them. `ui/view.rs` arranges them.
 
-Run `python3 -B tests/preview.py` to test artwork on loopback. To draw every
+Run `python3 -B tests/preview.py` to test artwork on loopback and
+`python3 -B tests/playback.py` for inline video and audio-only playback with
+silent output. Set `PLAYER_CAPTURE` to an existing empty directory to save
+offscreen player screenshots during the playback test. To draw every
 screen offscreen with made-up downloads, use
 `cargo run --features ui --bin yt-download-ui -- --capture=/tmp/yt-download-views`.
 This mode skips the event loop, clipboard and real queue.

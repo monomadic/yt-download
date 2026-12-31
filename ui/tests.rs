@@ -94,8 +94,13 @@ fn the_preview_offers_what_the_state_allows() {
     // This download has no log, so there is none to copy.
     assert!(places(&mut view, &mut text, WIDE, Hit::Copy).is_empty());
     let open = places(&mut view, &mut text, WIDE, Hit::Open(3));
-    // The play circle, the button and the footer's command.
-    assert!(open.iter().any(|p| p.1 < 300.) && open.iter().any(|p| p.1 > 300. && p.1 < 590.));
+    // The artwork has its own transport. Only Open and the footer launch externally.
+    assert!(!open.is_empty() && open.iter().all(|p| p.1 > 300.));
+    assert!(!places(&mut view, &mut text, WIDE, Hit::Playback(3)).is_empty());
+    view.select(1);
+    assert!(places(&mut view, &mut text, WIDE, Hit::Playback(1)).is_empty());
+    view.transport(Hit::Playback(3));
+    assert!(view.player.is_none());
     view.select(2);
     assert!(!places(&mut view, &mut text, WIDE, Hit::Browsers).is_empty());
     view.browsers = true;
@@ -234,4 +239,124 @@ fn metadata_log_and_selection_are_independent() {
     v.inspector.log = false;
     v.select(2);
     assert!(places(&mut v, &mut fonts, WIDE, Hit::CopyMetadata).is_empty());
+}
+
+#[test]
+#[ignore = "run via tests/playback.py with a local movie and null audio output"]
+fn embedded_playback() {
+    use crate::player::Playback;
+    use std::time::{Duration, Instant};
+    fn wait(v: &mut View, check: impl Fn(&Playback) -> bool) {
+        let start = Instant::now();
+        loop {
+            v.refresh_player();
+            let p = &v.player.as_ref().expect(&v.message).state;
+            if check(p) {
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "ready={} video={} time={}/{} paused={} muted={} ended={}",
+                p.ready,
+                p.frame.is_some(),
+                p.position,
+                p.duration,
+                p.paused,
+                p.muted,
+                p.ended
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("PLAYER_FIXTURES").unwrap());
+    let (mut v, mut text) = view(&[State::Done, State::Done]);
+    v.preview = true;
+    v.jobs[0].destination = dir.join("movie.mkv");
+    v.jobs[1].destination = dir.join("audio.mkv");
+    v.sizes.insert(2, 1_200_000);
+    v.covers.insert(2, crate::fixture(2, [320, 180]));
+    v.inspector.load(
+        2,
+        Some(serde_json::json!({"title":"Test video","duration":6})),
+    );
+    let capture = std::env::var_os("PLAYER_CAPTURE").map(std::path::PathBuf::from);
+    let mut gpu = capture.as_ref().map(|_| gpu::Gpu::new(None));
+    let mut shot = |v: &mut View, size: [f32; 2], name: &str| {
+        if let (Some(gpu), Some(dir)) = (&mut gpu, &capture) {
+            let canvas = v.draw(size[0], size[1], &mut gpu.text);
+            gpu.capture(&canvas, size, &dir.join(format!("{name}.png")));
+        }
+    };
+    shot(&mut v, crate::PREVIEW_LEAST, "poster");
+    v.draw(WIDE[0], WIDE[1], &mut text);
+    v.mouse = (720., 125.);
+    assert_eq!(v.hit(), Some(Hit::Playback(2)));
+    v.transport(v.hit().unwrap());
+    wait(&mut v, |p| p.ready && p.frame.is_some() && p.position > 0.1);
+    let first = v.player.as_ref().unwrap().state.frame.clone().unwrap();
+    assert_eq!(first.size, [640, 360]);
+    wait(&mut v, |p| {
+        p.position > 0.3 && p.frame.as_ref() != Some(&first)
+    });
+    shot(&mut v, WIDE, "playing");
+    v.mouse = (100., 100.);
+    v.draw(WIDE[0], WIDE[1], &mut text);
+    v.mouse = (720., 339.);
+    assert_eq!(v.hit(), Some(Hit::Playback(2))); // no bar under the pointer yet
+    v.transport(Hit::Playback(2));
+    wait(&mut v, |p| p.paused);
+    let bar = places(&mut v, &mut text, WIDE, Hit::Seek(2));
+    let left = bar.iter().map(|p| p.0).reduce(f32::min).unwrap();
+    let right = bar.iter().map(|p| p.0).reduce(f32::max).unwrap();
+    v.mouse = ((left + right) / 2., bar[0].1);
+    v.transport(v.hit().unwrap());
+    wait(&mut v, |p| (p.position - 3.).abs() < 0.1 && p.paused);
+    let mute = places(&mut v, &mut text, WIDE, Hit::Mute(2));
+    v.mouse = mute[0];
+    v.transport(v.hit().unwrap());
+    wait(&mut v, |p| p.muted);
+    shot(&mut v, WIDE, "paused");
+    shot(&mut v, crate::PREVIEW_LEAST, "small");
+    v.draw(WIDE[0], WIDE[1], &mut text);
+    v.mouse = (right - 25., bar[0].1);
+    v.transport(v.hit().unwrap());
+    wait(&mut v, |p| p.position > 5.);
+    v.transport(Hit::Playback(2));
+    wait(&mut v, |p| p.ended);
+    v.transport(Hit::Playback(2));
+    wait(&mut v, |p| !p.ended && !p.paused && p.position < 1.);
+    v.select(1);
+    assert!(v.player.is_none());
+    v.transport(Hit::Playback(1));
+    wait(&mut v, |p| p.ready && p.position > 0.1 && p.frame.is_none());
+    v.set_jobs(vec![]);
+    assert!(v.player.is_none());
+    let mut broken = job(3, State::Done);
+    broken.destination = dir.join("broken.mkv");
+    std::fs::write(&broken.destination, b"not a movie").unwrap();
+    v.set_jobs(vec![broken]);
+    v.transport(Hit::Playback(3));
+    let until = Instant::now() + Duration::from_secs(5);
+    while v.player.is_some() && Instant::now() < until {
+        v.refresh_player();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(v.player.is_none() && v.message.contains("Open"));
+    shot(&mut v, crate::PREVIEW_LEAST, "error");
+}
+
+#[test]
+fn missing_movie_keeps_the_external_open_action() {
+    let (mut v, mut text) = view(&[State::Done]);
+    let root = tempfile::tempdir().unwrap();
+    v.jobs[0].destination = root.path().join("missing.mkv");
+    v.preview = true;
+    v.transport(Hit::Playback(1));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while v.player.is_some() && std::time::Instant::now() < until {
+        v.refresh_player();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(v.player.is_none() && v.message.contains("moved or deleted"));
+    assert!(!places(&mut v, &mut text, WIDE, Hit::Open(1)).is_empty());
 }

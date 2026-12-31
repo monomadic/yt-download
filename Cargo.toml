@@ -30,8 +30,11 @@ path = "ui/main.rs"
 required-features = ["ui"]
 
 [features]
-ui = ["dep:figleaf", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
+ui = ["dep:libloading", "dep:figleaf", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
 
+[dependencies.libloading]
+version = "0.8"
+optional = true
 [dependencies.figleaf]
 path = "../figleaf"
 features = ["wgpu","text-coretext"]
