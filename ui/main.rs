@@ -732,6 +732,7 @@ fn capture(dir: &std::path::Path) -> Result<()> {
     ]);
     view.log = Some((4, log(&done)));
     shot(&mut view, PREVIEW, "4-finished");
+    shot(&mut view, [1047., 780.], "4-finished-tall");
     view.select(5);
     view.log = Some((
         5,

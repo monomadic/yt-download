@@ -242,6 +242,79 @@ fn metadata_log_and_selection_are_independent() {
 }
 
 #[test]
+fn caption_stays_below_the_picture_and_clear_of_file_actions() {
+    use figleaf::paint::Item;
+    for state in [State::Running, State::Queued, State::Failed, State::Done] {
+        let (mut v, mut text) = view(&[state]);
+        v.preview = true;
+        v.picture = Some((1, crate::fixture(2, [320, 180])));
+        v.jobs[0].title = Some("A long movie title ".repeat(15));
+        for [w, h] in [crate::PREVIEW_LEAST, WIDE, [1040., 780.]] {
+            for mouse in [(0., 0.), (w - 30., 100.)] {
+                v.mouse = mouse;
+                let frame = v.draw(w, h, &mut text);
+                let mut bottom = None;
+                let mut heading = None;
+                for item in frame.items() {
+                    match item {
+                        Item::Shape(shape)
+                            if shape.rect.w >= 480.
+                                && shape
+                                    .fills
+                                    .iter()
+                                    .any(|p| matches!(p, figleaf::Paint::Image(_))) =>
+                        {
+                            let r = shape.transform.bounds(shape.rect);
+                            bottom = Some(r.y + r.h);
+                        }
+                        Item::Text(t) if t.size == 20. && t.string.starts_with("A long movie") => {
+                            heading = Some(t.transform.bounds(t.rect));
+                        }
+                        _ => {}
+                    }
+                }
+                let title = heading.expect("visible title even on hover");
+                assert!(title.y >= bottom.unwrap() + 8.);
+                if state == State::Done {
+                    v.mouse = (title.x + title.w + 24., title.y + 10.);
+                    assert_eq!(v.hit(), Some(Hit::Open(1)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn formats_and_quality_preference_fit_above_the_save_row() {
+    use crate::preview::{Choice, Draft};
+    let (mut v, mut text) = view(&[State::Running]);
+    v.preview = true;
+    let mut adding = Adding::new(true);
+    adding.draft = Some(Draft {
+        title: "A week in the high cabin".into(),
+        options: ["2160p", "1080p", "720p", "Audio only"]
+            .into_iter()
+            .map(|label| Choice {
+                label: label.into(),
+                selector: None,
+                bytes: None,
+            })
+            .collect(),
+        ..Default::default()
+    });
+    v.adding = Some(adding);
+    for (size, last) in [(WIDE, 3), (crate::PREVIEW_LEAST, 1)] {
+        let mut previous = 0.;
+        for hit in [Hit::Always, Hit::Choose(0), Hit::Choose(last), Hit::Folder] {
+            let points = places(&mut v, &mut text, size, hit);
+            assert!(points.first().is_some_and(|p| p.1 > previous), "{hit:?}");
+            previous = points.last().unwrap().1;
+        }
+        assert!(previous < size[1] - 44.);
+    }
+}
+
+#[test]
 fn landscape_preview_fits_the_pane_and_keeps_file_actions_accessible() {
     let (mut v, mut text) = view(&[State::Done]);
     v.preview = true;
@@ -256,7 +329,7 @@ fn landscape_preview_fits_the_pane_and_keeps_file_actions_accessible() {
     ] {
         v.picture = Some((1, crate::fixture(2, picture)));
         v.draw(window[0], window[1], &mut text);
-        let bottom = crate::view::HEADER + 1. + height;
+        let bottom = crate::view::HEADER + height;
         v.mouse = (window[0] - 10., bottom - 1.);
         assert_eq!(v.hit(), Some(Hit::Playback(1)));
         v.mouse.1 = bottom + 1.;

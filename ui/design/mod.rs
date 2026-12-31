@@ -8,12 +8,12 @@
 //! | section_header | 22:18 | row_selected | 34:1323 (`--own`) |
 //! | row_progress | 22:52 | row_text | 22:95 |
 //! | row_failed | 22:116 | button_small | button in 22:111 |
-//! | toggle_on, toggle_off | 34:1304, 34:1300 | command | 22:5 |
+//! | toggle_on, toggle_off | 34:1592, 34:1300 | command | 22:5 |
 //! | transfer | 33:742 | log_header, log_line | 33:755, 32:628 |
 //! | choice_on, choice_off | 32:643, 32:639 | save_row | 36:1748 |
 //! | button_accent, button | 36:1753, 36:1751 | play_circle, play_mark | 22:23, 22:24 |
+//! | preview_details | 66:1745 | check | 58:2244 |
 //!
-//! `row_selected` has the teal outline from screen 1, for every screen.
 //! `log_header` is the one on the screens, which has no fill of its own.
 //!
 //! The exporter cannot read image fills, so `view` draws the artwork itself.
@@ -21,7 +21,7 @@ macro_rules! pieces {
     ($($name:ident)*) => { $(#[rustfmt::skip] #[allow(warnings, clippy::all)] pub mod $name;)* };
 }
 pieces!(
-    button button_accent button_small choice_off choice_on command log_header log_line
-    play_circle play_mark row_failed row_progress row_selected row_text save_row section_header toggle_off
+    button button_accent button_small check choice_off choice_on command log_header log_line
+    play_circle play_mark preview_details row_failed row_progress row_selected row_text save_row section_header toggle_off
     toggle_on transfer
 );

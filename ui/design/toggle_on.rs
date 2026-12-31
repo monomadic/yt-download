@@ -16,16 +16,16 @@ pub mod node {
 }
 // None uses authored/hug root sizing. Some(size) supplies a root size, clamped to min/max.
 pub fn selection_layout(size: Option<[f32; 2]>) -> Result<[Rect; 5], figleaf::Error> {
-    // Preview=Shown [34:1304]
+    // Preview toggle [34:1592]
     let mut tree = Tree::new(Node::fixed([28.0, 24.0]));
     let node_0 = tree.root();
-    // Preview=Shown / Icon [34:1305]
+    // Preview toggle / Icon [I34:1592;34:1305]
     let node_1 = tree.add(node_0, Node::fixed([16.0, 16.0]).absolute([6.0, 4.0]));
-    // Preview=Shown / Icon / Vector [34:1306]
+    // Preview toggle / Icon / Vector [I34:1592;34:1306]
     let node_2 = tree.add(node_1, Node::fixed([13.5, 10.5]).absolute([1.25, 2.75]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Scale));
-    // Preview=Shown / Icon / Vector [34:1307]
+    // Preview toggle / Icon / Vector [I34:1592;34:1307]
     let node_3 = tree.add(node_1, Node::fixed([0.0, 10.0]).absolute([10.0, 3.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Scale));
-    // Preview=Shown / Icon / Vector [34:1308]
+    // Preview toggle / Icon / Vector [I34:1592;34:1308]
     let node_4 = tree.add(node_1, Node::fixed([4.5, 10.0]).absolute([10.0, 3.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Scale));
     let solved = match size { Some(size) => tree.solve(size)?, None => tree.solve_natural()? };
     Ok([solved[node_0], solved[node_1], solved[node_2], solved[node_3], solved[node_4]])
@@ -39,13 +39,12 @@ pub fn draw_selection(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<(),
 pub fn draw_with_layout(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<[Rect; 5], figleaf::Error> {
     let boxes = selection_layout(size)?;
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-control [VariableID:21:26] (mode 21:0) = 7
-    // Resolved binding: fills[0].color: color/surface-control [VariableID:21:7] (mode 21:0) = {"r":0.2549019753932953,"g":0.25882354378700256,"b":0.29411765933036804,"a":1}
-    // Preview=Shown [34:1304]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.25490198, 0.25882354, 0.29411766, 1.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
-    // Preview=Shown / Icon [34:1305]
+    // Preview toggle [34:1592]
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([7.0, 7.0, 7.0, 7.0]).strokes([3.0, 3.0, 3.0, 3.0], [0.96666664, 1.0, 0.0, 1.0], StrokeAlign::Outside).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    // Preview toggle / Icon [I34:1592;34:1305]
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).transform(Transform::translation(boxes[1].x, boxes[1].y)));
     // Resolved binding: strokes[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
-    // Preview=Shown / Icon / Vector [34:1306]
+    // Preview toggle / Icon / Vector [I34:1592;34:1306]
     canvas.shape(Shape::vector(Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h), vec![VectorPath::new(WindingRule::NonZero)
             .move_to([11.25, 0.0])
             .line_to([2.25, 0.0])
@@ -69,12 +68,12 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<[
             .cubic_to([0.0, 1.0073593], [1.0073593, 0.0], [2.25, 0.0])
             .close()]).stroke(1.3, [0.9647059, 0.9647059, 0.9843137, 1.0], StrokeAlign::Center).stroke_cap(StrokeCap::Butt).stroke_join(StrokeJoin::Miter).stroke_miter_limit(4.0).stroke_paths(vec![VectorPath::new(WindingRule::NonZero).move_to([2.25, 0.0]).line_to([11.25, 0.0]).cubic_to([12.4926405, 0.0], [13.5, 1.0073593], [13.5, 2.25]).line_to([13.5, 8.25]).cubic_to([13.5, 9.4926405], [12.4926405, 10.5], [11.25, 10.5]).line_to([2.25, 10.5]).cubic_to([1.0073593, 10.5], [0.0, 9.4926405], [0.0, 8.25]).line_to([0.0, 2.25]).cubic_to([0.0, 1.0073593], [1.0073593, 0.0], [2.25, 0.0]).close()]).transform(Transform::translation(boxes[2].x, boxes[2].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: strokes[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
-    // Preview=Shown / Icon / Vector [34:1307]
+    // Preview toggle / Icon / Vector [I34:1592;34:1307]
     canvas.shape(Shape::vector(Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h), vec![VectorPath::new(WindingRule::None)
             .move_to([0.0, 0.0])
             .line_to([0.0, 10.0])]).stroke(1.3, [0.9647059, 0.9647059, 0.9843137, 1.0], StrokeAlign::Center).stroke_cap(StrokeCap::Butt).stroke_join(StrokeJoin::Miter).stroke_miter_limit(4.0).stroke_paths(vec![VectorPath::new(WindingRule::NonZero).move_to([0.0, 0.0]).line_to([0.0, 10.0]).start_cap(StrokeCap::Butt).end_cap(StrokeCap::Butt)]).transform(Transform::translation(boxes[3].x, boxes[3].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color, region.fills[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
-    // Preview=Shown / Icon / Vector [34:1308]
+    // Preview toggle / Icon / Vector [I34:1592;34:1308]
     canvas.shape(Shape::vector(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), vec![VectorPath::new(WindingRule::NonZero)
             .move_to([0.0, 0.0])
             .line_to([2.5, 0.0])

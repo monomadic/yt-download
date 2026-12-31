@@ -8,8 +8,8 @@ use crate::{
     preview::{self, Draft},
 };
 use figleaf::{
-    Canvas, Clip, Color, Composite, Error, Image, ImagePaint, ImageScaleMode, Paint, Rect, Shape,
-    Text, Transform, hex, hexa,
+    Canvas, Clip, Color, Composite, Error, Image, ImagePaint, ImageScaleMode, Paint, Pattern, Rect,
+    Shadow, Shape, Text, Transform, hex, hexa,
     paint::{Align, Item, StrokeAlign},
     text::{Backend, TextTruncation},
 };
@@ -18,7 +18,9 @@ use yt_download::{Action, Browser, LogLine, Snapshot, State::*};
 
 // The design's colour tokens.
 /// With opacity: the desktop shows faintly through the window.
-const WINDOW: u32 = 0x000000e0;
+const WINDOW: u32 = 0x080010f0;
+const QUEUE_TINT: u32 = 0xffffff0a;
+const PREVIEW_TINT: u32 = 0xc800ff0a;
 const RAISED: u32 = 0x17171b;
 pub(crate) const CONTROL: u32 = 0x41424b;
 const CONTROL_HOVER: u32 = 0x5a5b67;
@@ -27,23 +29,20 @@ const TRACK: u32 = 0x4a4b55;
 pub(crate) const PRIMARY: u32 = 0xf6f6fb;
 pub(crate) const SECONDARY: u32 = 0xafb1bd;
 const TERTIARY: u32 = 0x858894;
-const ACCENT: u32 = 0xff6900;
-const ACCENT_HOVER: u32 = 0xff8a3d;
+const ACCENT: u32 = 0xf6ff00;
+const SUCCESS: u32 = 0x00ffa6;
+const ACCENT_HOVER: u32 = 0xfaff75;
 const ON_ACCENT: u32 = 0x1a0a00;
 const DANGER: u32 = 0xff8c84;
-/// With opacity: the strip behind the words on the artwork.
-const SCRIM: u32 = 0x101717d1;
 // Font slots, as `gpu` loads them.
 pub(crate) const REGULAR: usize = 0;
 const SEMIBOLD: usize = 1;
 const MEDIUM: usize = 2;
 /// Height of the header, which doubles as the window's title bar.
-pub const HEADER: f32 = 51.;
+pub const HEADER: f32 = 52.;
 pub const FULLSCREEN_CONTROLS_ZONE: f32 = 60.;
 const FOOTER: f32 = 44.;
 const NOTICE: f32 = 40.;
-const SECTION: f32 = 30.;
-const ROW: f32 = 62.;
 const CHOICE: f32 = 36.;
 // File actions, four facts, inspector tabs and scrollable rows below the player.
 const FILE_DETAILS: f32 = 238.;
@@ -352,30 +351,24 @@ fn put<const N: usize>(
         let to = colors.iter().find(|(from, _)| near(hex(*from), color));
         to.map(|(_, to)| hex(*to))
     };
-    let mut out = Canvas::new();
-    for item in piece.items() {
-        match item.clone() {
-            Item::Text(mut t) => {
-                t.color = swap(t.color).unwrap_or(t.color);
-                out.text(t);
-            }
-            Item::Shape(mut s) => {
-                for fill in &mut s.fills {
-                    if let Paint::Solid(color) = fill {
-                        *color = swap(*color).unwrap_or(*color);
+    if colors.is_empty() {
+        c.append_at(piece, at);
+    } else {
+        append_edited(c, at, &piece, |item| {
+            match item {
+                Item::Text(t) => t.color = swap(t.color).unwrap_or(t.color),
+                Item::Shape(s) => {
+                    for fill in &mut s.fills {
+                        if let Paint::Solid(color) = fill {
+                            *color = swap(*color).unwrap_or(*color);
+                        }
                     }
                 }
-                out.shape(s);
+                _ => {}
             }
-            Item::Masked(m) => {
-                out.masked(m.mask, m.content);
-            }
-            Item::Composite(composite) => {
-                out.composite(composite);
-            }
-        }
+            true
+        });
     }
-    c.append_at(out, at);
     boxes.map(|r| r.translate(at))
 }
 /// Text on one line, cut short with an ellipsis if it is too long.
@@ -388,21 +381,88 @@ fn label(r: Rect, s: &str, color: u32, size: f32, font: usize) -> Text {
         .max_lines(1)
         .text_truncation(TextTruncation::Ending)
 }
-/// Fill a progress bar the design drew. Its own fill stands at the design's value.
-fn progress(c: &mut Canvas, track: Rect, done: f32, paused: bool) {
-    let radius = 3.;
-    c.shape(Shape::rect(track).radius(radius).fill(hex(TRACK)));
-    if done > 0. {
-        let fill = Rect {
-            w: (track.w * done).max(radius * 2.),
-            ..track
-        };
-        let color = if paused { SECONDARY } else { ACCENT };
-        c.shape(Shape::rect(fill).radius(radius).fill(hex(color)));
+/// Resize the exported sample fill, keeping its shadow and track clip.
+fn transfer_progress<const N: usize>(
+    c: &mut Canvas,
+    at: [f32; 2],
+    track: usize,
+    job: &Snapshot,
+    draw: impl FnOnce(&mut Canvas) -> Result<[Rect; N], Error>,
+) {
+    let mut piece = Canvas::new();
+    let boxes = draw(&mut piece).expect("the design's own layout solves");
+    let width = boxes[track].w * fraction(job).unwrap_or_default();
+    append_edited(c, at, &piece, |item| {
+        if let Item::Shape(shape) = item
+            && matches!(shape.fills.first(), Some(Paint::Solid(color)) if near(*color, hex(ACCENT)))
+        {
+            if width <= 0. {
+                return false;
+            }
+            shape.rect.w = width;
+            if job.state == Paused {
+                shape.fills = vec![Paint::Solid(hex(SECONDARY))];
+                shape.shadows.clear();
+            }
+        }
+        true
+    });
+}
+
+/// Apply runtime overrides without editing the generated Figleaf modules.
+fn append_edited(c: &mut Canvas, at: [f32; 2], piece: &Canvas, edit: impl Fn(&mut Item) -> bool) {
+    let mut out = Canvas::new();
+    for mut item in piece.items().iter().cloned() {
+        if !edit(&mut item) {
+            continue;
+        }
+        match item {
+            Item::Shape(shape) => {
+                out.shape(shape);
+            }
+            Item::Text(t) => {
+                out.text(t);
+            }
+            Item::Masked(m) => {
+                out.masked(m.mask, m.content);
+            }
+            Item::Composite(composite) => {
+                out.composite(composite);
+            }
+        }
+    }
+    c.append_at(out, at);
+}
+
+/// A full-width dashed vector can exceed Figleaf's 256-region limit.
+/// Use the exported corners and repeat the straight 2-on, 2-off edges.
+fn selection(c: &mut Canvas, r: Rect) {
+    let mut ends = Canvas::new();
+    row_selected::draw_selection(&mut ends, Some([28., r.h])).expect("queue selection layout");
+    for (left, x) in [(0., r.x), (16., r.x + r.w - 28.)] {
+        let mut edge = ends.clone();
+        edge.intersect_clip(Clip::rounded_rect(Rect::new(left, 0., 12., r.h), [0.; 4]));
+        c.append_at(edge, [x, r.y]);
+    }
+    let mut tile = Canvas::new();
+    block(&mut tile, Rect::new(1., 0., 2., 2.), ACCENT);
+    let width = r.w - 24.;
+    let period = width / (width / 4.).floor();
+    let pattern = Pattern::new(tile, [4., 2.]).spacing([period / 4. - 1., 0.]);
+    for y in [r.y, r.y + r.h - 2.] {
+        let line = Rect::new(r.x + 12., y, width, 2.);
+        c.shape(Shape::rect(line).paint(Paint::Pattern(pattern.clone())));
     }
 }
-fn picture(c: &mut Canvas, r: Rect, image: Option<&Image>, radius: f32) {
-    let shape = Shape::rect(r).radius(radius);
+
+fn thumbnail(c: &mut Canvas, r: Rect, image: Option<&Image>, active: bool) {
+    let mut shape = Shape::rect(r).radius(5.);
+    if active {
+        shape = shape
+            .stroke(1., hexa(0xffffff66), StrokeAlign::Outside)
+            .shadow(Shadow::inner(hexa(0xffffff3d), [0., 6.], 11.5).spread(5.))
+            .shadow(Shadow::inner(hexa(0xffffffb0), [0., 3.], 3.5));
+    }
     c.shape(match image {
         Some(img) => shape.paint(Paint::Image(ImagePaint::new(img.clone()))),
         None => shape.fill(hex(CONTROL)),
@@ -600,21 +660,22 @@ impl View {
         c.shape(Shape::rect(Rect::new(0., 0., w, h)).fill(hexa(WINDOW)));
         self.header(&mut c, w);
         let notice = if self.message.is_empty() { 0. } else { NOTICE };
-        let (top, bottom) = (HEADER + 1., h - FOOTER - notice);
+        let (top, bottom) = (HEADER, h - FOOTER - notice);
         self.split = if self.preview {
             Self::queue_width(w)
         } else {
             w
         };
         let queue = Rect::new(0., top, self.split, bottom - top);
+        let all = Rect { w, ..queue };
+        c.shape(Shape::rect(all).fill(hexa(QUEUE_TINT)));
         if self.jobs.is_empty() && self.adding.is_none() {
-            let all = Rect { w, ..queue };
             self.empty(&mut c, all, text);
         } else {
             self.queue(&mut c, queue, text);
             if self.preview {
-                block(&mut c, Rect::new(self.split - 1., top, 1., queue.h), LINE);
                 let pane = Rect::new(self.split, top, w - self.split, queue.h);
+                c.shape(Shape::rect(pane).fill(hexa(PREVIEW_TINT)));
                 self.pane(&mut c, pane, text);
             }
         }
@@ -626,8 +687,11 @@ impl View {
     }
     fn header(&mut self, c: &mut Canvas, w: f32) {
         // The window's close, minimise and zoom buttons sit left of the title.
-        let r = Rect::new(104., 15.5, 200., 20.);
+        let r = Rect::new(104., 16., 200., 20.);
         c.text(label(r, "Downloads", PRIMARY, 15., SEMIBOLD));
+        if self.jobs.is_empty() && self.adding.is_none() {
+            return;
+        }
         let total: f64 = self
             .jobs
             .iter()
@@ -635,42 +699,36 @@ impl View {
             .filter_map(|j| j.progress?.bytes_per_second)
             .sum();
         if total > 0. {
-            let r = Rect::new(w - 264., 16.5, 200., 18.);
+            let r = Rect::new(w - 264., 17., 200., 18.);
             let t = label(r, &speed(total), SECONDARY, 13., MEDIUM);
             c.text(t.align(Align::End, Align::Start));
         }
-        let at = [w - 48., 13.5];
+        let at = [w - 48., 14.];
         let r = Rect::new(at[0], at[1], 28., 24.);
         let mut piece = Canvas::new();
         let hover = self.contains(r);
-        let swap = [(CONTROL, if hover { CONTROL_HOVER } else { CONTROL })];
+        if hover && self.adding.is_none() {
+            piece.shape(Shape::rect(r).radius(7.).fill(hex(CONTROL)));
+        }
         if self.preview {
-            put(&mut piece, at, &swap, |c| {
+            put(&mut piece, at, &[], |c| {
                 toggle_on::draw_with_layout(c, None)
             });
         } else {
-            if hover && !self.jobs.is_empty() {
-                piece.shape(Shape::rect(r).radius(7.).fill(hex(RAISED)));
-            }
             put(&mut piece, at, &[], |c| {
                 toggle_off::draw_with_layout(c, None)
             });
         }
         // The preview stays open while a link is being added.
-        if self.adding.is_some() || (self.jobs.is_empty() && !self.preview) {
+        if self.adding.is_some() {
             c.composite(Composite::new(piece).opacity(0.4));
         } else {
             c.append_at(piece, [0., 0.]);
             self.target(r, Hit::Toggle);
         }
-        // The queue on its own runs straight on from the header.
-        if self.preview || self.adding.is_some() || self.jobs.is_empty() {
-            block(c, Rect::new(0., HEADER, w, 1.), LINE);
-        }
     }
     fn footer(&mut self, c: &mut Canvas, w: f32, h: f32, text: &mut dyn Backend) {
         let top = h - FOOTER;
-        block(c, Rect::new(0., top, w, 1.), LINE);
         let mut commands: Vec<(&str, &str, Hit)> = vec![];
         if let Some(a) = &self.adding {
             if a.draft.is_some() {
@@ -795,7 +853,7 @@ impl View {
                 22.,
                 "Copy a video link, then paste it here",
                 PRIMARY,
-                17.,
+                20.,
                 SEMIBOLD,
             ),
             (
@@ -856,6 +914,11 @@ impl View {
         );
     }
     fn queue(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
+        let (section_height, row_height) = if self.preview && r.h <= 384. {
+            (24., 60.)
+        } else {
+            (30., 62.)
+        };
         // Where everything goes, from the top of the list.
         let mut places: Vec<(f32, Result<usize, usize>)> = vec![];
         let mut y = 8.;
@@ -864,11 +927,11 @@ impl View {
             let g = group(j);
             if last != Some(g) {
                 places.push((y, Err(g)));
-                y += SECTION;
+                y += section_height;
                 last = Some(g);
             }
             places.push((y, Ok(i)));
-            y += ROW;
+            y += row_height;
         }
         self.queue_height = y + 8.;
         self.offset.1 = (self.queue_height - r.h).max(0.);
@@ -878,15 +941,22 @@ impl View {
                 .find(|(_, p)| p.is_ok_and(|i| Some(self.jobs[i].id) == self.cursor))
         {
             // The first row brings its section's title along.
-            let top = if *y < 8. + SECTION + 1. { 0. } else { *y - 8. };
-            self.offset.0 = self.offset.0.clamp((y + ROW + 8. - r.h).min(top), top);
+            let top = if *y < 8. + section_height + 1. {
+                0.
+            } else {
+                *y - 8.
+            };
+            self.offset.0 = self
+                .offset
+                .0
+                .clamp((y + row_height + 8. - r.h).min(top), top);
         }
         self.offset.0 = self.offset.0.clamp(0., self.offset.1);
         let mut list = Canvas::new();
         let first_hit = self.hits.len();
         for (y, place) in places {
             let y = r.y + y - self.offset.0;
-            if y > r.y + r.h || y + ROW < r.y {
+            if y > r.y + r.h || y + row_height < r.y {
                 continue;
             }
             match place {
@@ -896,15 +966,16 @@ impl View {
                         title: GROUPS[g],
                         count: &count.to_string(),
                     };
-                    let size = [Some(r.w - 16.), None];
+                    let size = [Some(r.w - 16.), Some(section_height)];
                     put(&mut list, [r.x + 8., y], &[], |c| {
                         section_header::draw_with_layout(c, size, &inputs, [MEDIUM], text)
                     });
                     if g == FINISHED {
                         // In line with the rows' own text, with room around it to click.
-                        let hit = Rect::new(r.x + r.w - 60., y, 52., SECTION);
+                        let hit = Rect::new(r.x + r.w - 60., y, 52., section_height);
                         let hover = self.target(hit, Hit::Clear);
-                        let line = Rect::new(hit.x, y + 8., hit.w - 12., 14.);
+                        let line =
+                            Rect::new(hit.x, y + (section_height - 14.) / 2., hit.w - 12., 14.);
                         let color = if hover { PRIMARY } else { SECONDARY };
                         let t = label(line, "Clear", color, 11., MEDIUM);
                         list.text(t.align(Align::End, Align::Start));
@@ -912,7 +983,12 @@ impl View {
                 }
                 Ok(i) => {
                     let j = self.jobs[i].clone();
-                    self.row(&mut list, &j, Rect::new(r.x + 8., y, r.w - 16., ROW), text);
+                    self.row(
+                        &mut list,
+                        &j,
+                        Rect::new(r.x + 8., y, r.w - 16., row_height),
+                        text,
+                    );
                 }
             }
         }
@@ -933,14 +1009,12 @@ impl View {
         // While a link is being added nothing in the queue is shown beside it.
         let selected = self.adding.is_none() && self.cursor == Some(j.id);
         if selected {
-            put(c, [r.x, r.y], &[], |c| {
-                row_selected::draw_with_layout(c, Some([r.w, r.h]))
-            });
+            selection(c, r);
         } else if self.contains(r) {
             c.shape(Shape::rect(r).radius(10.).fill(hex(RAISED)));
         }
-        let art = Rect::new(r.x + 12., r.y + 7., 85., 48.);
-        picture(c, art, self.covers.get(&j.id), 5.);
+        let art = Rect::new(r.x + 12., r.y + (r.h - 48.) / 2., 85., 48.);
+        thumbnail(c, art, self.covers.get(&j.id), j.state == Running);
         if matches!(j.state, Running | Done) {
             play(c, art, 24.);
         }
@@ -949,12 +1023,20 @@ impl View {
         if j.state == Failed
             && let Some((name, hit)) = primary(j)
         {
-            let b = self.button(c, [end, r.y + 19.], true, Kind::Small, name, hit, text);
+            let b = self.button(
+                c,
+                [end, r.y + (r.h - 24.) / 2.],
+                true,
+                Kind::Small,
+                name,
+                hit,
+                text,
+            );
             end = b.x - 12.;
         }
         let size = [Some(end - x), None];
         let title = name(j);
-        let place = |h: f32| [x, r.y + ((ROW - h) / 2.).round()];
+        let place = |h: f32| [x, r.y + ((r.h - h) / 2.).round()];
         if moving(j) {
             let mut status = time_left(j);
             if !self.preview
@@ -967,11 +1049,9 @@ impl View {
                 title: &title,
                 status: &status,
             };
-            let boxes = put(c, place(36.), &[], |c| {
+            transfer_progress(c, place(36.), row_progress::node::PROGRESS, j, |c| {
                 row_progress::draw_with_layout(c, size, &inputs, [MEDIUM], text)
             });
-            let track = boxes[row_progress::node::PROGRESS];
-            progress(c, track, fraction(j).unwrap_or(0.), j.state == Paused);
         } else if j.state == Failed {
             let (detail, ..) = trouble(j);
             let inputs = row_failed::Inputs {
@@ -981,32 +1061,60 @@ impl View {
             put(c, place(36.), &[], |c| {
                 row_failed::draw_with_layout(c, size, &inputs, [MEDIUM, REGULAR], text)
             });
+        } else if j.state == Done {
+            let [x, y] = place(36.);
+            let mut available = end - x;
+            if !selected {
+                let mut icon = Canvas::new();
+                check::draw_selection(&mut icon);
+                c.append_at(icon, [x, y + 2.]);
+            }
+            if (selected || !self.preview)
+                && let Some(time) = j.finished
+            {
+                let line = Rect::new(end - 80., y + 1., 80., 16.);
+                let date = label(line, &clock::day(time, self.now), TERTIARY, 12., REGULAR);
+                let width = date
+                    .measure(text, None)
+                    .map_or(line.w, |m| m[0].ceil().min(line.w));
+                c.text(date.align(Align::End, Align::Start));
+                available -= width + 16.;
+            }
+            let inset = if selected { 0. } else { 20. };
+            let line = Rect::new(x + inset, y, available - inset, 18.);
+            c.text(label(
+                line,
+                &title,
+                if selected { PRIMARY } else { SUCCESS },
+                14.,
+                MEDIUM,
+            ));
+            let format = format(j).and_then(|f| f.split(' ').next().map(str::to_owned));
+            let size = self.sizes.get(&j.id).copied().map(bytes);
+            let detail = join(&[size, format, Some(host(j))]);
+            c.text(label(
+                Rect::new(x, y + 20., end - x, 16.),
+                &detail,
+                SECONDARY,
+                12.,
+                REGULAR,
+            ));
         } else {
             let status = match j.state {
-                Queued => "Waiting".into(),
+                Queued => "Waiting",
                 Paused if j.held => match self.adding.as_ref().map(|a| &a.draft) {
-                    Some(Some(_)) => "Choosing".into(),
-                    _ => "Reading".into(),
+                    Some(Some(_)) => "Choosing",
+                    _ => "Reading",
                 },
-                Paused => "Paused".into(),
-                Cancelled => "Cancelled".into(),
-                Archived => "Already saved".into(),
-                // Beside the preview, which has the time, the title needs the room.
-                _ => match j.finished.filter(|_| !self.preview) {
-                    Some(t) => format!("Finished   {}", clock::day(t, self.now)),
-                    None => "Finished".into(),
-                },
+                Paused => "Paused",
+                Cancelled => "Cancelled",
+                Archived => "Already saved",
+                _ => "Finished",
             };
-            let detail = if j.state == Done {
-                let format = format(j).and_then(|f| f.split(' ').next().map(str::to_owned));
-                let size = self.sizes.get(&j.id).copied().map(bytes);
-                join(&[size, format, Some(host(j))])
-            } else {
-                host(j)
-            };
+            let detail = host(j);
             let inputs = row_text::Inputs {
                 title: &title,
-                status: &status,
+                status,
                 detail: &detail,
             };
             put(c, place(36.), &[], |c| {
@@ -1175,7 +1283,14 @@ impl View {
             } else {
                 0.
             };
-            progress(c, track, fraction, false);
+            c.shape(Shape::rect(track).radius(2.).fill(hex(TRACK)));
+            if fraction > 0. {
+                let fill = Rect {
+                    w: track.w * fraction,
+                    ..track
+                };
+                c.shape(Shape::rect(fill).radius(2.).fill(hex(ACCENT)));
+            }
             if duration > 0. {
                 c.shape(
                     Shape::rect(Rect::new(
@@ -1201,23 +1316,10 @@ impl View {
             .or_else(|| self.covers.get(&id))
     }
 
-    /// The picture across the top of the preview, with the title over it.
-    /// Returns the picture bounds, also used for playback controls.
-    fn artwork(
-        &self,
-        c: &mut Canvas,
-        r: Rect,
-        image: Option<&Image>,
-        title: &str,
-        source: &str,
-        playable: bool,
-    ) -> Rect {
-        let details = self.adding.is_none()
-            && self.inspector.id.is_some()
-            && self.inspector.id == self.cursor;
+    /// Reserve space below the picture for the caption, actions and inspector.
+    /// The poster and decoded frames use the same bounds, including on hover.
+    fn artwork(&self, c: &mut Canvas, r: Rect, image: Option<&Image>, playable: bool) -> Rect {
         let h = if playable {
-            // Size the poster and decoded frames alike. Only landscape video
-            // borrows space from the inspector to reach the full pane width.
             match image.map(|img| img.size) {
                 Some([w, h]) if w > h => (r.w * h as f32 / w as f32)
                     .ceil()
@@ -1226,29 +1328,20 @@ impl View {
             }
             .max(116.)
         } else {
-            let available = if details {
-                (r.h * 0.36).min(r.h - 306.).max(64.)
-            } else {
-                (r.h * 0.46).min(r.h - 232.)
-            };
-            available.max(0.).min(r.w * 9. / 16.)
+            (r.h * 0.46).min(r.h - 232.).max(0.).min(r.w * 9. / 16.)
         }
         .round();
         let art = Rect { h, ..r };
-        if image.is_some() || playable {
-            draw_frame(c, art, image);
-        } else {
-            block(c, art, CONTROL);
+        match image {
+            // Static landscape covers fill the artwork slot. Video and portrait
+            // posters always show the full frame.
+            Some(img) if !playable && img.size[0] > img.size[1] => {
+                c.shape(Shape::rect(art).paint(Paint::Image(ImagePaint::new(img.clone()))));
+            }
+            None if !playable => block(c, art, CONTROL),
+            _ => draw_frame(c, art, image),
         }
-        if playable && (self.contains(art) || self.scrubbing) {
-            return art;
-        }
-        let shade = Rect::new(r.x, r.y + h - 57., r.w, 57.);
-        c.shape(Shape::rect(shade).fill(hexa(SCRIM)));
-        let line = Rect::new(r.x + 20., r.y + h - 51., r.w - 40., 22.);
-        c.text(label(line, title, PRIMARY, 17., SEMIBOLD));
-        let line = Rect::new(r.x + 20., r.y + h - 26., r.w - 40., 16.);
-        c.text(label(line, source, PRIMARY, 12., REGULAR));
+        c.shape(Shape::rect(art).shadow(Shadow::inner(hexa(0x000000a8), [1., 1.], 9.8)));
         art
     }
     fn pane(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
@@ -1275,13 +1368,38 @@ impl View {
         };
         let state = self.player.as_ref().map(|p| p.state.clone());
         let image = state.as_ref().and_then(|s| s.frame.as_ref()).or(image);
-        let art = self.artwork(c, r, image, &name(&j), &source, j.state == Done);
+        let art = self.artwork(c, r, image, j.state == Done);
         if j.state == Done {
             self.video_targets(c, art, j.id, state.as_ref());
         }
-        let compact = j.state == Done && r.h - art.h < FILE_DETAILS;
-        let mut body = below_artwork(r, art, if compact { 10. } else { 20. });
-        let mut y = body.y;
+        // Reserve padding, tabs and one complete log line below the facts.
+        let compact = r.h - art.h < 272.;
+        let mut body = below_artwork(r, art, if compact { 8. } else { 20. });
+        let mut caption = body;
+        if j.state == Done {
+            let end = [body.x + body.w, body.y];
+            let finder = self.button(
+                c,
+                end,
+                true,
+                Kind::Neutral,
+                "Show in Finder",
+                Hit::Reveal(j.id),
+                text,
+            );
+            let at = [finder.x - 12., body.y];
+            let open = self.button(c, at, true, Kind::Accent, "Open", Hit::Open(j.id), text);
+            caption.w = open.x - body.x - 20.;
+        }
+        let gap = if compact {
+            6.
+        } else if moving(&j) {
+            12.
+        } else {
+            16.
+        };
+        let mut y = preview_caption(c, caption, &name(&j), &source);
+        y += if j.state == Done { 8. } else { gap };
         let mut live = None;
         match j.state {
             Running | Paused | Recording if moving(&j) => {
@@ -1305,14 +1423,14 @@ impl View {
                     _68: &percent,
                 };
                 let fonts = [SEMIBOLD, REGULAR, MEDIUM];
-                let boxes = put(c, [body.x, y], &[], |c| {
+                transfer_progress(c, [body.x, y], transfer::node::PROGRESS, &j, |c| {
                     transfer::draw_with_layout(c, [Some(body.w), None], &inputs, fonts, text)
                 });
-                let track = boxes[transfer::node::PROGRESS];
-                progress(c, track, done.unwrap_or(0.), j.state == Paused);
-                y += 66. + 16.;
-                fact(c, [body.x, y, body.w], "Saving to", &saved_in(&j));
-                y += 16. + 16.;
+                y += 66. + gap;
+                if !compact {
+                    fact(c, [body.x, y, body.w], "Saving to", &saved_in(&j));
+                    y += 16. + gap;
+                }
                 if j.state == Running && j.progress.is_some() {
                     let text = match j.progress.and_then(|p| p.bytes_per_second) {
                         Some(n) => format!("[download] {moved} at {}, {left}", self::speed(n)),
@@ -1327,7 +1445,7 @@ impl View {
                 c.text(label(line, &reason, DANGER, 13., MEDIUM));
                 let line = Rect::new(body.x, y + 22., body.w, 18.);
                 c.text(label(line, &advice, SECONDARY, 13., REGULAR));
-                y += 40. + 16.;
+                y += 40. + gap;
                 let with = |b| Hit::Control(j.id, Action::RetryWithBrowser(b));
                 let buttons: Vec<(Kind, String, Hit)> = if sign_in && self.browsers {
                     let jar = Hit::Control(j.id, Action::RetryWithJar);
@@ -1357,35 +1475,38 @@ impl View {
                 for (kind, name, hit) in buttons.into_iter().rev() {
                     x = self.button(c, [x, y], true, kind, &name, hit, text).x - 12.;
                 }
-                y += 26. + 16.;
+                y += 26. + gap;
             }
             Done => {
-                let end = [body.x + body.w, y];
-                let finder = Hit::Reveal(j.id);
-                let b = self.button(c, end, true, Kind::Neutral, "Show in Finder", finder, text);
-                let at = [b.x - 12., y];
-                let b = self.button(c, at, true, Kind::Accent, "Open", Hit::Open(j.id), text);
                 let size = self.sizes.get(&j.id).copied().map(bytes);
                 let from = match j.uploaded.as_deref().and_then(clock::published) {
                     Some(date) => format!("{}, published {date}", host(&j)),
                     None => host(&j),
                 };
-                for (key, value) in [
+                let facts = [
                     ("Size", size.unwrap_or_else(|| "Moved or deleted".into())),
                     ("Format", join(&[format(&j), Some("MKV".into())])),
                     ("Saved in", saved_in(&j)),
                     ("From", from),
-                ] {
-                    // The buttons stand beside the first two facts.
-                    let wide = if y < b.y + b.h + 4. {
-                        b.x - 16. - body.x
-                    } else {
-                        body.w
-                    };
-                    fact(c, [body.x, y, wide], key, &value);
-                    y += if compact { 18. } else { 24. };
+                ];
+                if compact {
+                    // Full-width landscape playback can leave just 180 points.
+                    let width = (body.w - 16.) / 2.;
+                    for pair in facts.as_chunks::<2>().0 {
+                        for (i, (key, value)) in pair.iter().enumerate() {
+                            let x = body.x + i as f32 * (width + 16.);
+                            fact(c, [x, y, width], key, value);
+                        }
+                        y += 19.;
+                    }
+                    y += 4.;
+                } else {
+                    for (key, value) in facts {
+                        fact(c, [body.x, y, body.w], key, &value);
+                        y += 24.;
+                    }
+                    y += 8.;
                 }
-                y += if compact { 4. } else { 8. };
             }
             _ => {
                 let running = self.jobs.iter().filter(|j| j.state == Running).count();
@@ -1402,9 +1523,9 @@ impl View {
                 };
                 let line = Rect::new(body.x, y, body.w, 18.);
                 c.text(label(line, note, SECONDARY, 13., REGULAR));
-                y += 18. + 16.;
+                y += 18. + gap;
                 fact(c, [body.x, y, body.w], "Saving to", &saved_in(&j));
-                y += 16. + 16.;
+                y += 16. + gap;
             }
         }
         body.h -= y - body.y;
@@ -1556,9 +1677,7 @@ impl View {
             y += heights[i];
         }
     }
-    /// The preview while a link is being added.
-    /// The checkbox under the formats, in line with their marks. The design has
-    /// none, so it borrows their colours.
+    /// Keep the quality preference beside the heading to leave room for choices.
     fn always(&mut self, c: &mut Canvas, [x, y]: [f32; 2], on: bool) {
         let hover = self.target(Rect::new(x, y, 220., ALWAYS), Hit::Always);
         let mark = Shape::rect(Rect::new(x + 12., y + 8., 14., 14.)).radius(4.);
@@ -1579,8 +1698,11 @@ impl View {
     fn add(&mut self, c: &mut Canvas, r: Rect, mut a: Adding, text: &mut dyn Backend) -> Adding {
         let site = a.host.strip_prefix("www.").unwrap_or(&a.host).to_owned();
         let Some(draft) = a.draft.clone() else {
-            let art = self.artwork(c, r, None, "Reading the link…", &site, false);
+            let art = self.artwork(c, r, None, false);
             let mut body = below_artwork(r, art, 20.);
+            let next = preview_caption(c, body, "Reading the link…", &site) + 16.;
+            body.h -= next - body.y;
+            body.y = next;
             let end = [body.x + body.w, body.y];
             self.button(
                 c,
@@ -1598,13 +1720,15 @@ impl View {
             return self.adding.take().unwrap();
         };
         let site = join(&[Some(site), draft.duration.map(clock::length)]);
-        let art = self.artwork(c, r, draft.picture.as_ref(), &draft.title, &site, false);
-        let body = below_artwork(r, art, 20.);
-        let line = Rect::new(body.x, body.y, body.w, 14.);
+        let art = self.artwork(c, r, draft.picture.as_ref(), false);
+        let body = below_artwork(r, art, 12.);
+        let format_y = preview_caption(c, body, &draft.title, &site) + 8.;
+        let line = Rect::new(body.x, format_y, body.w - 220., 14.);
         c.text(label(line, "Format", SECONDARY, 11., MEDIUM));
-        let top = body.y + 22.;
+        self.always(c, [body.x + body.w - 220., format_y - 8.], a.always);
+        let top = format_y + 22.;
         let count = draft.options.len();
-        let room = ((body.y + body.h - 42. - ALWAYS - top) / CHOICE) as usize;
+        let room = ((body.y + body.h - 34. - top) / CHOICE) as usize;
         let rows = room.clamp(1, count);
         a.choice = a.choice.min(count - 1);
         a.first = a.first.min(count - rows);
@@ -1657,8 +1781,6 @@ impl View {
             label_2: "Use defaults",
         };
         let y = top + rows as f32 * CHOICE + 8.;
-        self.always(c, [body.x, y], a.always);
-        let y = y + ALWAYS + 8.;
         let fonts = [REGULAR, MEDIUM];
         let boxes = save_row::selection_layout(size, &inputs, fonts, text)
             .expect("the design's own layout solves")
@@ -1678,7 +1800,7 @@ impl View {
         a
     }
 }
-/// Height of the checkbox under the formats.
+/// Hit height of the checkbox beside the format heading.
 const ALWAYS: f32 = 30.;
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -1693,6 +1815,15 @@ fn draw_frame(c: &mut Canvas, art: Rect, image: Option<&Image>) {
         c.shape(Shape::rect(art).paint(Paint::Image(img)));
     }
 }
+/// The heading and source stay outside the transport hit area.
+fn preview_caption(c: &mut Canvas, r: Rect, heading: &str, source: &str) -> f32 {
+    let inputs = preview_details::Inputs { heading, source };
+    let boxes = put(c, [r.x, r.y], &[], |c| {
+        preview_details::draw_with_layout(c, Some([r.w, 46.]), &inputs, [SEMIBOLD, REGULAR])
+    });
+    r.y + boxes[preview_details::node::ROOT].h
+}
+
 fn below_artwork(pane: Rect, art: Rect, padding: f32) -> Rect {
     Rect::new(
         pane.x + 20.,

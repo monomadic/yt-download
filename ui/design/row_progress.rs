@@ -37,15 +37,15 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     // Body / Title line [22:53]
     let node_1 = tree.add(node_0, Node::row().size([543.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug).gap(16.0).align(LayoutAlign::Min, LayoutAlign::Center));
     // Body / Title line / Title [22:54]
-    let node_2 = tree.add(node_1, Node::fixed([486.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
+    let node_2 = tree.add(node_1, Node::fixed([483.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
     // Body / Title line / Status [22:55]
-    let node_3 = tree.add(node_1, Node::fixed([41.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
+    let node_3 = tree.add(node_1, Node::fixed([44.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
     // Body / Progress [22:56]
     let node_4 = tree.add(node_0, Node::fixed([543.0, 10.0]).width(Sizing::Fill));
     // Body / Progress / Fill [I22:56;22:26]
     let node_5 = tree.add(node_4, Node::fixed([369.24002, 10.0]).absolute([0.0, 0.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Stretch));
-    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 486.0, 18.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
-    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.status).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 41.0, 18.0)).wrap();
+    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 483.0, 18.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
+    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.status).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 44.0, 18.0)).wrap();
     let solved = tree.solve_measured(size, |node, width| {
         if node == node_2 { return text_2.measure(backend, width).map(Some); }
         if node == node_3 { return text_3.measure(backend, width).map(Some); }
@@ -68,15 +68,15 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).transform(Transform::translation(boxes[1].x, boxes[1].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
     // Body / Title line / Title [22:54]
-    canvas.text(Text::new(inputs.title, Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h)).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1).transform(Transform::translation(boxes[2].x, boxes[2].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
+    canvas.text(Text::new(inputs.title, Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h)).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1).transform(Transform::translation(boxes[2].x, boxes[2].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
     // Body / Title line / Status [22:55]
-    canvas.text(Text::new(inputs.status, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
+    canvas.text(Text::new(inputs.status, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color: color/track [VariableID:21:9] (mode 21:0) = {"r":0.29019609093666077,"g":0.29411765933036804,"b":0.3333333432674408,"a":1}
     // Body / Progress [22:56]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).radii([3.0, 3.0, 3.0, 3.0]).fill([0.2901961, 0.29411766, 0.33333334, 1.0]).transform(Transform::translation(boxes[4].x, boxes[4].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
-    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":1,"g":0.4117647111415863,"b":0,"a":1}
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).radii([0.0, 6.0, 6.0, 0.0]).fill([0.2901961, 0.29411766, 0.33333334, 1.0]).transform(Transform::translation(boxes[4].x, boxes[4].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
+    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9666666388511658,"g":1,"b":0,"a":1}
     // Body / Progress / Fill [I22:56;22:26]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[5].w, boxes[5].h)).radii([3.0, 3.0, 3.0, 3.0]).fill([1.0, 0.4117647, 0.0, 1.0]).transform(Transform::translation(boxes[5].x, boxes[5].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), [3.0, 3.0, 3.0, 3.0]).transform(Transform::translation(boxes[4].x, boxes[4].y))));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[5].w, boxes[5].h)).radii([6.0, 0.0, 0.0, 6.0]).fill([0.96666664, 1.0, 0.0, 1.0]).shadow(Shadow::drop([0.96666664, 1.0, 0.0, 1.0], [3.0, 0.0], 3.0).spread(0.0)).transform(Transform::translation(boxes[5].x, boxes[5].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), [0.0, 6.0, 6.0, 0.0]).transform(Transform::translation(boxes[4].x, boxes[4].y))));
     Ok(boxes)
 }

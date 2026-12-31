@@ -26,11 +26,11 @@ pub mod node {
 // Each root axis: None uses authored/hug sizing; Some(value) supplies its size, clamped to min/max.
 pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 2], figleaf::Error> {
     // Button [36:1751]
-    let mut tree = Tree::new(Node::row().size([76.0, 26.0]).width(Sizing::Hug).paddings([16.0, 0.0, 16.0, 0.0]).align(LayoutAlign::Center, LayoutAlign::Center));
+    let mut tree = Tree::new(Node::row().size([79.0, 26.0]).width(Sizing::Hug).paddings([16.0, 0.0, 16.0, 0.0]).align(LayoutAlign::Center, LayoutAlign::Center));
     let node_0 = tree.root();
     // Button / Label [I36:1751;22:14]
-    let node_1 = tree.add(node_0, Node::fixed([44.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
-    let text_1 = Text::rich(vec![figleaf::text::TextRun::new(inputs.label).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 44.0, 18.0)).wrap();
+    let node_1 = tree.add(node_0, Node::fixed([47.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
+    let text_1 = Text::rich(vec![figleaf::text::TextRun::new(inputs.label).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 47.0, 18.0)).wrap();
     let solved = tree.solve_measured(size, |node, width| {
         if node == node_1 { return text_1.measure(backend, width).map(Some); }
         Ok(None)
@@ -52,6 +52,6 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.25490198, 0.25882354, 0.29411766, 1.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
     // Button / Label [I36:1751;22:14]
-    canvas.text(Text::new(inputs.label, Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[1].x, boxes[1].y)));
+    canvas.text(Text::new(inputs.label, Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[1].x, boxes[1].y)));
     Ok(boxes)
 }

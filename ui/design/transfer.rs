@@ -52,7 +52,7 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     // Transfer / Progress [33:746]
     let node_4 = tree.add(node_0, Node::fixed([600.0, 6.0]).width(Sizing::Fill));
     // Transfer / Progress / Fill [I33:746;22:26]
-    let node_5 = tree.add(node_4, Node::fixed([408.0, 6.0]).absolute([0.0, 0.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Stretch));
+    let node_5 = tree.add(node_4, Node::fixed([408.00003, 6.0]).absolute([0.0, 0.0]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Stretch));
     // Transfer / Size [33:747]
     let node_6 = tree.add(node_0, Node::row().size([600.0, 16.0]).width(Sizing::Fill).height(Sizing::Hug).gap(16.0).align(LayoutAlign::Min, LayoutAlign::Center));
     // Transfer / Size / 412 of 606 MB [33:748]
@@ -94,10 +94,10 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     canvas.text(Text::new(inputs._2_min_left, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color: color/track [VariableID:21:9] (mode 21:0) = {"r":0.29019609093666077,"g":0.29411765933036804,"b":0.3333333432674408,"a":1}
     // Transfer / Progress [33:746]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).radii([3.0, 3.0, 3.0, 3.0]).fill([0.2901961, 0.29411766, 0.33333334, 1.0]).transform(Transform::translation(boxes[4].x, boxes[4].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
-    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":1,"g":0.4117647111415863,"b":0,"a":1}
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).radii([0.0, 6.0, 6.0, 0.0]).fill([0.2901961, 0.29411766, 0.33333334, 1.0]).transform(Transform::translation(boxes[4].x, boxes[4].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
+    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9666666388511658,"g":1,"b":0,"a":1}
     // Transfer / Progress / Fill [I33:746;22:26]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[5].w, boxes[5].h)).radii([3.0, 3.0, 3.0, 3.0]).fill([1.0, 0.4117647, 0.0, 1.0]).transform(Transform::translation(boxes[5].x, boxes[5].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), [3.0, 3.0, 3.0, 3.0]).transform(Transform::translation(boxes[4].x, boxes[4].y))));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[5].w, boxes[5].h)).radii([6.0, 0.0, 0.0, 6.0]).fill([0.96666664, 1.0, 0.0, 1.0]).shadow(Shadow::drop([0.96666664, 1.0, 0.0, 1.0], [3.0, 0.0], 3.0).spread(0.0)).transform(Transform::translation(boxes[5].x, boxes[5].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), [0.0, 6.0, 6.0, 0.0]).transform(Transform::translation(boxes[4].x, boxes[4].y))));
     // Resolved binding: node.itemSpacing: space/space-16 [VariableID:21:22] (mode 21:0) = 16
     // Transfer / Size [33:747]
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h)).transform(Transform::translation(boxes[6].x, boxes[6].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));

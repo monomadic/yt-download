@@ -63,9 +63,9 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     // Resolved binding: fills[0].color: color/surface-field [VariableID:21:6] (mode 21:0) = {"r":0.10980392247438431,"g":0.12156862765550613,"b":0.13333334028720856,"a":1}
     // Chosen=On [32:643]
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.10980392, 0.12156863, 0.13333334, 1.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
-    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":1,"g":0.4117647111415863,"b":0,"a":1}
+    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9666666388511658,"g":1,"b":0,"a":1}
     // Chosen=On / Mark [32:644]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([1.0, 0.4117647, 0.0, 1.0]).transform(Transform::translation(boxes[1].x, boxes[1].y)));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.96666664, 1.0, 0.0, 1.0]).transform(Transform::translation(boxes[1].x, boxes[1].y)));
     // Resolved binding: fills[0].color: color/on-accent [VariableID:21:15] (mode 21:0) = {"r":0.10196078568696976,"g":0.03921568766236305,"b":0,"a":1}
     // Chosen=On / Mark / Dot [32:645]
     canvas.shape(Shape::ellipse(Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h)).fill([0.101960786, 0.039215688, 0.0, 1.0]).transform(Transform::translation(boxes[2].x, boxes[2].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [7.0, 7.0, 7.0, 7.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));

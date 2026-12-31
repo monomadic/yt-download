@@ -47,27 +47,27 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     // Save and start / Save to [36:1749]
     let node_1 = tree.add(node_0, Node::fixed([46.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
     // Save and start / Field [33:1643]
-    let node_2 = tree.add(node_0, Node::row().size([347.0, 26.0]).width(Sizing::Fill).height(Sizing::Fill).stroke_weights([1.0, 1.0, 1.0, 1.0]).stroke_align(StrokeAlign::Inside).strokes_included_in_layout(true).paddings([12.0, 0.0, 12.0, 0.0]).align(LayoutAlign::Min, LayoutAlign::Center));
+    let node_2 = tree.add(node_0, Node::row().size([340.0, 26.0]).width(Sizing::Fill).height(Sizing::Fill).stroke_weights([1.0, 1.0, 1.0, 1.0]).stroke_align(StrokeAlign::Inside).strokes_included_in_layout(true).paddings([12.0, 0.0, 12.0, 0.0]).align(LayoutAlign::Min, LayoutAlign::Center));
     // Save and start / Field / Value [I33:1643;22:33]
-    let node_3 = tree.add(node_2, Node::fixed([309.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
+    let node_3 = tree.add(node_2, Node::fixed([302.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
     // Save and start / Field / Chevron [I33:1643;22:34]
     let node_4 = tree.add(node_2, Node::fixed([12.0, 12.0]));
     // Save and start / Field / Chevron / Vector [I33:1643;22:35]
     let node_5 = tree.add(node_4, Node::fixed([6.0, 3.0]).absolute([3.0, 4.5]).constraints(figleaf::layout::Constraint::Scale, figleaf::layout::Constraint::Scale));
     // Save and start / Actions [36:1750]
-    let node_6 = tree.add(node_0, Node::row().size([183.0, 26.0]).width(Sizing::Hug).height(Sizing::Hug).gap(12.0).align(LayoutAlign::Max, LayoutAlign::Min));
+    let node_6 = tree.add(node_0, Node::row().size([190.0, 26.0]).width(Sizing::Hug).height(Sizing::Hug).gap(12.0).align(LayoutAlign::Max, LayoutAlign::Min));
     // Save and start / Actions / Button [36:1753]
-    let node_7 = tree.add(node_6, Node::row().size([95.0, 26.0]).width(Sizing::Hug).paddings([16.0, 0.0, 16.0, 0.0]).align(LayoutAlign::Center, LayoutAlign::Center));
+    let node_7 = tree.add(node_6, Node::row().size([99.0, 26.0]).width(Sizing::Hug).paddings([16.0, 0.0, 16.0, 0.0]).align(LayoutAlign::Center, LayoutAlign::Center));
     // Save and start / Actions / Button / Label [I36:1753;22:10]
-    let node_8 = tree.add(node_7, Node::fixed([63.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
+    let node_8 = tree.add(node_7, Node::fixed([67.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
     // Save and start / Actions / Button [36:1751]
-    let node_9 = tree.add(node_6, Node::row().size([76.0, 26.0]).width(Sizing::Hug).paddings([16.0, 0.0, 16.0, 0.0]).align(LayoutAlign::Center, LayoutAlign::Center));
+    let node_9 = tree.add(node_6, Node::row().size([79.0, 26.0]).width(Sizing::Hug).paddings([16.0, 0.0, 16.0, 0.0]).align(LayoutAlign::Center, LayoutAlign::Center));
     // Save and start / Actions / Button / Label [I36:1751;22:14]
-    let node_10 = tree.add(node_9, Node::fixed([44.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
+    let node_10 = tree.add(node_9, Node::fixed([47.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug));
     let text_1 = Text::rich(vec![figleaf::text::TextRun::new(inputs.save_to).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 46.0, 18.0)).wrap();
-    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.value).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 309.0, 18.0)).wrap();
-    let text_8 = Text::rich(vec![figleaf::text::TextRun::new(inputs.label).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 63.0, 18.0)).wrap();
-    let text_10 = Text::rich(vec![figleaf::text::TextRun::new(inputs.label_2).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 44.0, 18.0)).wrap();
+    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.value).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 302.0, 18.0)).wrap();
+    let text_8 = Text::rich(vec![figleaf::text::TextRun::new(inputs.label).font(fonts[1]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 67.0, 18.0)).wrap();
+    let text_10 = Text::rich(vec![figleaf::text::TextRun::new(inputs.label_2).font(fonts[1]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 47.0, 18.0)).wrap();
     let solved = tree.solve_measured(size, |node, width| {
         if node == node_1 { return text_1.measure(backend, width).map(Some); }
         if node == node_3 { return text_3.measure(backend, width).map(Some); }
@@ -113,12 +113,12 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h)).transform(Transform::translation(boxes[6].x, boxes[6].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
     // Resolved binding: node.paddingLeft, node.paddingRight: space/space-16 [VariableID:21:22] (mode 21:0) = 16
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-control [VariableID:21:26] (mode 21:0) = 7
-    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":1,"g":0.4117647111415863,"b":0,"a":1}
+    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9666666388511658,"g":1,"b":0,"a":1}
     // Save and start / Actions / Button [36:1753]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[7].w, boxes[7].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([1.0, 0.4117647, 0.0, 1.0]).transform(Transform::translation(boxes[7].x, boxes[7].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[7].w, boxes[7].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.96666664, 1.0, 0.0, 1.0]).transform(Transform::translation(boxes[7].x, boxes[7].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/on-accent [VariableID:21:15] (mode 21:0) = {"r":0.10196078568696976,"g":0.03921568766236305,"b":0,"a":1}
     // Save and start / Actions / Button / Label [I36:1753;22:10]
-    canvas.text(Text::new(inputs.label, Rect::new(0.0, 0.0, boxes[8].w, boxes[8].h)).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0).color([0.101960786, 0.039215688, 0.0, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[8].x, boxes[8].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
+    canvas.text(Text::new(inputs.label, Rect::new(0.0, 0.0, boxes[8].w, boxes[8].h)).font(fonts[1]).size(14.0, 18.0).letter_spacing(0.0).color([0.101960786, 0.039215688, 0.0, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[8].x, boxes[8].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
     // Resolved binding: node.paddingLeft, node.paddingRight: space/space-16 [VariableID:21:22] (mode 21:0) = 16
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-control [VariableID:21:26] (mode 21:0) = 7
     // Resolved binding: fills[0].color: color/surface-control [VariableID:21:7] (mode 21:0) = {"r":0.2549019753932953,"g":0.25882354378700256,"b":0.29411765933036804,"a":1}
@@ -126,6 +126,6 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[9].w, boxes[9].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.25490198, 0.25882354, 0.29411766, 1.0]).transform(Transform::translation(boxes[9].x, boxes[9].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
     // Save and start / Actions / Button / Label [I36:1751;22:14]
-    canvas.text(Text::new(inputs.label_2, Rect::new(0.0, 0.0, boxes[10].w, boxes[10].h)).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[10].x, boxes[10].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
+    canvas.text(Text::new(inputs.label_2, Rect::new(0.0, 0.0, boxes[10].w, boxes[10].h)).font(fonts[1]).size(14.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[10].x, boxes[10].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[6].x, boxes[6].y))));
     Ok(boxes)
 }
