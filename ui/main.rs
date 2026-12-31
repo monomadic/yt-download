@@ -183,6 +183,7 @@ impl App {
             Hit::Clear => self.send(Task::Clear(self.view.finished())),
             Hit::Playback(_) | Hit::Mute(_) | Hit::Seek(_) => self.view.transport(hit),
             Hit::Open(id) => {
+                self.view.autoplay.cancel(id);
                 self.view.player = None;
                 self.send(Task::Open(id));
             }
@@ -354,6 +355,7 @@ impl ApplicationHandler for App {
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         let news = self.receive();
+        self.view.follow_preview(Instant::now());
         let playback_changed = self.view.refresh_player();
         self.watch();
         self.view.now = clock::now();
@@ -363,7 +365,7 @@ impl ApplicationHandler for App {
             w.request_redraw()
         }
         let delay = match &self.view.player {
-            Some(p) if !p.state.paused => 12,
+            Some(p) if !p.state.paused => 8,
             Some(_) => 50,
             None => 150,
         };
@@ -377,10 +379,15 @@ impl ApplicationHandler for App {
         match e {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
+                let start = Instant::now();
                 let size = w.inner_size().to_logical::<f32>(scale);
                 let gpu = self.gpu.as_mut().unwrap();
                 let canvas = self.view.draw(size.width, size.height, &mut gpu.text);
-                gpu.draw(&canvas, &w);
+                if gpu.draw(&canvas, &w)
+                    && let Some(p) = &mut self.view.player
+                {
+                    p.presented(start.elapsed());
+                }
                 return;
             }
             WindowEvent::CursorMoved { position, .. } => {

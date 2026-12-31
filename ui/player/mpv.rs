@@ -98,7 +98,7 @@ const DOUBLE: c_int = 5;
 const FAILED: &str = "Couldn’t play this file here. Try Open.";
 
 impl Decoder {
-    pub fn open(path: &Path, silent: bool) -> Result<Self> {
+    pub fn open(path: &Path, silent: bool, paused: bool) -> Result<Self> {
         ensure!(path.is_file(), "The movie has been moved or deleted.");
         let path = CString::new(std::path::absolute(path)?.as_os_str().as_encoded_bytes())?;
         let api = Api::load()?;
@@ -123,6 +123,8 @@ impl Decoder {
                 (c"osc", c"no"),
                 (c"osd-level", c"0"),
                 (c"keep-open", c"yes"),
+                (c"mute", c"yes"),
+                (c"pause", if paused { c"yes" } else { c"no" }),
                 (c"hwdec", c"videotoolbox-copy"),
                 (c"ao", if silent { c"null" } else { c"coreaudio" }),
             ] {
@@ -148,6 +150,7 @@ impl Decoder {
                 (5, c"eof-reached", FLAG),
                 (6, c"dwidth", DOUBLE),
                 (7, c"dheight", DOUBLE),
+                (8, c"container-fps", DOUBLE),
             ] {
                 ensure!(
                     (api.observe)(client, tag, key.as_ptr(), format) >= 0,
@@ -190,6 +193,7 @@ impl Decoder {
                             (3, FLAG) => state.paused = *p.data.cast::<c_int>() != 0,
                             (4, FLAG) => state.muted = *p.data.cast::<c_int>() != 0,
                             (5, FLAG) => state.ended = *p.data.cast::<c_int>() != 0,
+                            (8, DOUBLE) => state.fps = *p.data.cast::<f64>(),
                             (6 | 7, DOUBLE) => {
                                 self.display[e.tag as usize - 6] = *p.data.cast::<f64>()
                             }

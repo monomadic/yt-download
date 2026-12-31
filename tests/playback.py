@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as folder:
         "-i", root / "movie.mkv", "-vn", "-c:a", "copy", root / "audio.mkv",
     ], check=True)
     subprocess.run([
-        "cargo", "test", "--offline", "--locked", "--features", "ui",
-        "--bin", "yt-download-ui", "--", "--ignored", "embedded_playback",
+        "cargo", "test", *(["--release"] if os.getenv("PLAYER_CAPTURE") else []),
+        "--offline", "--locked", "--features", "ui",
+        "--bin", "yt-download-ui", "--", "--ignored", "embedded_playback", "--nocapture",
     ], env=dict(os.environ, PLAYER_FIXTURES=folder), check=True, timeout=120)

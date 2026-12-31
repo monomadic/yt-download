@@ -1,16 +1,18 @@
+mod text;
 use figleaf::{
     Canvas,
     render::Renderer,
     text::{Axis, FontSource, coretext::CoreText},
 };
 use std::sync::Arc;
+use text::Fonts;
 use wgpu::*;
 use winit::window::Window;
 pub struct Gpu {
     device: Device,
     queue: Queue,
     renderer: Renderer,
-    pub text: CoreText,
+    pub text: Fonts,
     surface: Option<(Surface<'static>, SurfaceConfiguration)>,
 }
 /// The system font at the design's three weights: regular, semibold and medium.
@@ -67,7 +69,7 @@ impl Gpu {
             (s, config)
         });
         let renderer = Renderer::new(&device, format);
-        let text = fonts();
+        let text = Fonts::new(fonts());
         Self {
             device,
             queue,
@@ -99,10 +101,10 @@ impl Gpu {
         }
         self.queue.submit([encoder.finish()]);
     }
-    pub fn draw(&mut self, c: &Canvas, w: &Window) {
+    pub fn draw(&mut self, c: &Canvas, w: &Window) -> bool {
         let size = w.inner_size();
         if size.width == 0 || size.height == 0 {
-            return;
+            return false;
         }
         let (s, config) = self.surface.as_mut().unwrap();
         if (config.width, config.height) != (size.width, size.height) {
@@ -114,7 +116,7 @@ impl Gpu {
             CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => {
                 config.width = 0;
-                return;
+                return false;
             }
         };
         self.paint(
@@ -124,8 +126,9 @@ impl Gpu {
             &frame.texture,
         );
         self.queue.present(frame);
+        true
     }
-    pub fn capture(&mut self, c: &Canvas, size: [f32; 2], path: &std::path::Path) {
+    pub fn offscreen(&mut self, c: &Canvas, size: [f32; 2]) -> Texture {
         let scale = 2.;
         let [width, height] = size.map(|v| (v * scale) as u32);
         let extent = Extent3d {
@@ -149,6 +152,12 @@ impl Gpu {
             "{:?}",
             self.renderer.problems()
         );
+        texture
+    }
+    pub fn capture(&mut self, c: &Canvas, size: [f32; 2], path: &std::path::Path) {
+        let texture = self.offscreen(c, size);
+        let extent = texture.size();
+        let (width, height) = (extent.width, extent.height);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let stride = (width * 4).div_ceil(256) * 256;
         let readback = self.device.create_buffer(&BufferDescriptor {

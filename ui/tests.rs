@@ -274,6 +274,9 @@ fn embedded_playback() {
     v.jobs[0].destination = dir.join("movie.mkv");
     v.jobs[1].destination = dir.join("audio.mkv");
     v.sizes.insert(2, 1_200_000);
+    v.jobs[0].duration = Some(6.);
+    v.jobs[0].title = Some("Afternoon in the studio".into());
+    v.jobs[0].resolved_format = Some("640x360 · avc1 · aac".into());
     v.covers.insert(2, crate::fixture(2, [320, 180]));
     v.inspector.load(
         2,
@@ -281,29 +284,53 @@ fn embedded_playback() {
     );
     let capture = std::env::var_os("PLAYER_CAPTURE").map(std::path::PathBuf::from);
     let mut gpu = capture.as_ref().map(|_| gpu::Gpu::new(None));
+    if let (Some(gpu), Some(dir)) = (&mut gpu, &capture) {
+        let canvas = v.draw(WIDE[0], WIDE[1], &mut gpu.text);
+        gpu.capture(&canvas, WIDE, &dir.join("poster.png"));
+    }
+    let now = Instant::now();
+    v.follow_preview(now);
+    assert!(v.player.is_none());
+    v.follow_preview(now + Duration::from_millis(200));
+    wait(&mut v, |p| p.ready && p.frame.is_some() && p.paused);
+    // The windowless test uses a controlled frame budget unless running the
+    // release renderer. Keep PNG readback and encoding out of the measurement.
+    let draw = if let Some(gpu) = &mut gpu {
+        let start = Instant::now();
+        let canvas = v.draw(WIDE[0], WIDE[1], &mut gpu.text);
+        gpu.offscreen(&canvas, WIDE);
+        let elapsed = start.elapsed();
+        eprintln!("First decoded preview frame submitted in {elapsed:?}");
+        elapsed
+    } else {
+        Duration::from_millis(4)
+    };
+    let p = v.player.as_mut().unwrap();
+    assert!(p.state.muted);
+    assert!((p.state.fps - 24.).abs() < 0.1);
+    p.presented(draw);
     let mut shot = |v: &mut View, size: [f32; 2], name: &str| {
         if let (Some(gpu), Some(dir)) = (&mut gpu, &capture) {
             let canvas = v.draw(size[0], size[1], &mut gpu.text);
             gpu.capture(&canvas, size, &dir.join(format!("{name}.png")));
         }
     };
-    shot(&mut v, crate::PREVIEW_LEAST, "poster");
-    v.draw(WIDE[0], WIDE[1], &mut text);
-    v.mouse = (720., 125.);
-    assert_eq!(v.hit(), Some(Hit::Playback(2)));
-    v.transport(v.hit().unwrap());
-    wait(&mut v, |p| p.ready && p.frame.is_some() && p.position > 0.1);
+    wait(&mut v, |p| !p.paused && p.position > 0.1);
     let first = v.player.as_ref().unwrap().state.frame.clone().unwrap();
     assert_eq!(first.size, [640, 360]);
     wait(&mut v, |p| {
         p.position > 0.3 && p.frame.as_ref() != Some(&first)
     });
     shot(&mut v, WIDE, "playing");
-    v.mouse = (100., 100.);
     v.draw(WIDE[0], WIDE[1], &mut text);
     v.mouse = (720., 339.);
-    assert_eq!(v.hit(), Some(Hit::Playback(2))); // no bar under the pointer yet
-    v.transport(Hit::Playback(2));
+    assert_eq!(v.hit(), Some(Hit::Playback(2))); // no timeline until hover
+    v.draw(WIDE[0], WIDE[1], &mut text);
+    assert_eq!(v.hit(), Some(Hit::Seek(2)));
+    shot(&mut v, WIDE, "hover");
+    v.mouse = (720., 125.);
+    assert_eq!(v.hit(), Some(Hit::Playback(2)));
+    v.transport(v.hit().unwrap());
     wait(&mut v, |p| p.paused);
     let bar = places(&mut v, &mut text, WIDE, Hit::Seek(2));
     let left = bar.iter().map(|p| p.0).reduce(f32::min).unwrap();
@@ -311,11 +338,15 @@ fn embedded_playback() {
     v.mouse = ((left + right) / 2., bar[0].1);
     v.transport(v.hit().unwrap());
     wait(&mut v, |p| (p.position - 3.).abs() < 0.1 && p.paused);
+    v.mouse = (100., 100.);
+    shot(&mut v, WIDE, "paused-title");
+    v.mouse = (720., 160.);
     let mute = places(&mut v, &mut text, WIDE, Hit::Mute(2));
     v.mouse = mute[0];
     v.transport(v.hit().unwrap());
-    wait(&mut v, |p| p.muted);
+    wait(&mut v, |p| !p.muted);
     shot(&mut v, WIDE, "paused");
+    v.mouse = (560., 120.);
     shot(&mut v, crate::PREVIEW_LEAST, "small");
     v.draw(WIDE[0], WIDE[1], &mut text);
     v.mouse = (right - 25., bar[0].1);
@@ -327,14 +358,31 @@ fn embedded_playback() {
     wait(&mut v, |p| !p.ended && !p.paused && p.position < 1.);
     v.select(1);
     assert!(v.player.is_none());
+    v.follow_preview(Instant::now());
     v.transport(Hit::Playback(1));
     wait(&mut v, |p| p.ready && p.position > 0.1 && p.frame.is_none());
+    assert!(v.player.as_ref().unwrap().state.muted);
+    // A slow draw leaves the frame paused. A click still plays it.
+    v.select(2);
+    let next = Instant::now();
+    v.follow_preview(next);
+    v.follow_preview(next + Duration::from_millis(200));
+    wait(&mut v, |p| p.ready && p.frame.is_some() && p.paused);
+    v.player
+        .as_mut()
+        .unwrap()
+        .presented(Duration::from_millis(90));
+    assert!(!v.player.as_ref().unwrap().probing());
+    v.transport(Hit::Playback(2));
+    wait(&mut v, |p| !p.paused && p.position > 0.1);
     v.set_jobs(vec![]);
     assert!(v.player.is_none());
     let mut broken = job(3, State::Done);
     broken.destination = dir.join("broken.mkv");
     std::fs::write(&broken.destination, b"not a movie").unwrap();
     v.set_jobs(vec![broken]);
+    v.sizes.insert(3, 11);
+    v.mouse = (100., 100.);
     v.transport(Hit::Playback(3));
     let until = Instant::now() + Duration::from_secs(5);
     while v.player.is_some() && Instant::now() < until {
@@ -351,12 +399,24 @@ fn missing_movie_keeps_the_external_open_action() {
     let root = tempfile::tempdir().unwrap();
     v.jobs[0].destination = root.path().join("missing.mkv");
     v.preview = true;
-    v.transport(Hit::Playback(1));
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while v.player.is_some() && std::time::Instant::now() < until {
-        v.refresh_player();
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    let now = std::time::Instant::now();
+    v.follow_preview(now);
+    v.follow_preview(now + std::time::Duration::from_millis(200));
+    for automatic in [true, false] {
+        assert!(v.player.is_some());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while v.player.is_some() && std::time::Instant::now() < until {
+            v.refresh_player();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(v.player.is_none());
+        if automatic {
+            assert!(v.message.is_empty());
+            v.follow_preview(now + std::time::Duration::from_secs(3));
+            assert!(v.player.is_none());
+            v.transport(Hit::Playback(1));
+        }
     }
-    assert!(v.player.is_none() && v.message.contains("moved or deleted"));
+    assert!(v.message.contains("moved or deleted"));
     assert!(!places(&mut v, &mut text, WIDE, Hit::Open(1)).is_empty());
 }

@@ -4,7 +4,7 @@
 use crate::{
     clock,
     design::{self, *},
-    player::{Control, Playback, Player},
+    player::{Autoplay, Control, Playback, Player},
     preview::{self, Draft},
 };
 use figleaf::{
@@ -112,6 +112,7 @@ pub struct View {
     pub covers: HashMap<u64, Image>,
     pub picture: Option<(u64, Image)>,
     pub player: Option<Player>,
+    pub autoplay: Autoplay,
     pub scrubbing: bool,
     seek: (f32, f32),
     pub sizes: HashMap<u64, u64>,
@@ -993,6 +994,19 @@ impl View {
         // After the row's button, which is found first.
         self.hits.push((r, Hit::Select(j.id)));
     }
+    pub fn follow_preview(&mut self, now: std::time::Instant) {
+        let visible = self
+            .selected()
+            .filter(|j| self.preview && self.adding.is_none() && j.state == Done)
+            .map(|j| j.id);
+        if self.autoplay.due(visible, now)
+            && self.player.is_none()
+            && let Some(job) = self.selected()
+        {
+            self.player = Some(Player::start(job.id, job.destination.clone(), true));
+        }
+    }
+
     pub fn refresh_player(&mut self) -> bool {
         let Some(player) = &mut self.player else {
             return false;
@@ -1000,7 +1014,11 @@ impl View {
         match player.refresh() {
             Ok(changed) => changed,
             Err(e) => {
-                self.message = e.to_string();
+                // A failed automatic preview quietly keeps the artwork. A click
+                // retries explicitly and can explain a missing file or decoder.
+                if !player.probing() {
+                    self.message = e.to_string();
+                }
                 self.player = None;
                 true
             }
@@ -1019,36 +1037,32 @@ impl View {
             return;
         };
         let id = job.id;
-        match (hit, &self.player) {
-            (Hit::Playback(clicked), None) if clicked == id => {
-                self.player = Some(Player::start(id, job.destination.clone()));
+        if hit == Hit::Playback(id) && self.player.is_none() {
+            self.player = Some(Player::start(id, job.destination.clone(), false));
+            self.autoplay.cancel(id);
+            return;
+        }
+        let seek = (self.seek.1 > 0.).then(|| self.seek_fraction());
+        match (hit, &mut self.player) {
+            (Hit::Playback(clicked), Some(p)) if clicked == id && p.probing() => {
+                p.send(Control::Resume);
             }
             (Hit::Playback(clicked), Some(p)) if clicked == id => p.send(Control::Toggle),
             (Hit::Mute(clicked), Some(p)) if clicked == id => p.send(Control::Mute),
-            (Hit::Seek(clicked), Some(p)) if clicked == id && self.seek.1 > 0. => {
-                p.send(Control::Seek(self.seek_fraction() * p.state.duration));
+            (Hit::Seek(clicked), Some(p))
+                if clicked == id
+                    && let Some(seek) = seek =>
+            {
+                p.send(Control::Seek(seek * p.state.duration));
             }
             _ => {}
         }
     }
 
     fn controls(&mut self, c: &mut Canvas, art: Rect, id: u64, state: &Playback) {
-        let playing = !state.paused && !state.ended;
-        if !playing || self.contains(art) || self.scrubbing || state.frame.is_none() {
+        if self.contains(art) || self.scrubbing {
             let y = art.y + art.h - 38.;
             c.shape(Shape::rect(Rect::new(art.x, y, art.w, 38.)).fill(hexa(0x101114ea)));
-            let button = Rect::new(art.x + 10., y + 3., 32., 32.);
-            if playing {
-                for x in [button.x + 10., button.x + 18.] {
-                    c.shape(
-                        Shape::rect(Rect::new(x, y + 12., 4., 14.))
-                            .radius(1.)
-                            .fill(hex(PRIMARY)),
-                    );
-                }
-            } else {
-                play(c, button, 26.);
-            }
             let sound = Rect::new(art.x + art.w - 70., y + 5., 60., 28.);
             let hover = self.target(sound, Hit::Mute(id));
             let color = if hover { ACCENT_HOVER } else { PRIMARY };
@@ -1067,7 +1081,7 @@ impl View {
                 )
                 .align(Align::Center, Align::Start),
             );
-            let track = Rect::new(button.x + 96., y + 17., art.w - 240., 4.);
+            let track = Rect::new(art.x + 72., y + 17., art.w - 206., 4.);
             self.seek = (track.x, track.w);
             let duration = state.duration;
             let position = if self.scrubbing {
@@ -1133,7 +1147,7 @@ impl View {
         let details = self.adding.is_none()
             && self.inspector.id.is_some()
             && self.inspector.id == self.cursor;
-        let h = if self.player.is_some() {
+        let h = if playable {
             // Leave room for the file actions, inspector tabs and two rows.
             r.h - 238.
         } else if details {
@@ -1154,7 +1168,7 @@ impl View {
             block(c, art, CONTROL);
         }
         let body = Rect::new(r.x + 20., r.y + h + 20., r.w - 40., r.h - h - 40.);
-        if self.player.is_some() {
+        if playable && (self.contains(art) || self.scrubbing) {
             return body;
         }
         let shade = Rect::new(r.x, r.y + h - 57., r.w, 57.);
@@ -1195,22 +1209,7 @@ impl View {
             let art = Rect::new(r.x, r.y, r.w, body.y - 20. - r.y);
             match state {
                 Some(state) if state.ready => self.controls(c, art, j.id, &state),
-                Some(_) => {
-                    let line = Rect::new(art.x, art.y + art.h / 2. - 10., art.w, 20.);
-                    c.text(
-                        label(line, "Loading…", PRIMARY, 14., MEDIUM)
-                            .align(Align::Center, Align::Start),
-                    );
-                }
-                None => {
-                    play(
-                        c,
-                        Rect {
-                            h: art.h - 57.,
-                            ..art
-                        },
-                        48.,
-                    );
+                _ => {
                     self.target(art, Hit::Playback(j.id));
                 }
             }

@@ -171,14 +171,16 @@ On macOS with the sibling `../figleaf` checkout, run
 `cargo run --features ui --bin yt-download-ui`. The window shares the CLI
 queue. Waiting downloads start by themselves, two at a time.
 
-Click a download to show its preview beside the queue. For a finished
-download, click the large picture to play the saved file in place. Click again
-to pause or resume. Move the pointer over the picture to mute or drag the
-timeline. Selecting another download or hiding the preview stops playback.
+Click a download to show its preview beside the queue. Finished videos
+start muted when the first frame loads quickly and the app has enough time
+to draw at the video’s frame rate. Otherwise, click the picture to start.
+Click again to pause or resume. The title and source appear over the video
+until you move the pointer over it to seek or unmute. Selecting another
+download or hiding the preview stops playback.
 The button at the top right, Space or Escape hides the preview.
 
 Inline playback uses Homebrew’s libmpv 2 (`brew install mpv`). The app loads
-it only when you start playback. **Open** and Return still use your default
+it when you preview a finished download. **Open** and Return still use your default
 player, including when libmpv is unavailable.
 
 | Key | Does |
