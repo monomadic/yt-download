@@ -44,6 +44,9 @@ const NOTICE: f32 = 40.;
 const SECTION: f32 = 30.;
 const ROW: f32 = 62.;
 const CHOICE: f32 = 36.;
+// File actions, four facts, inspector tabs and scrollable rows below the player.
+const FILE_DETAILS: f32 = 238.;
+const COMPACT_FILE_DETAILS: f32 = 180.;
 /// Log lines measured for each frame. Scrolling reaches the last this many.
 const LINES: usize = 400;
 
@@ -1134,7 +1137,7 @@ impl View {
     }
 
     /// The picture across the top of the preview, with the title over it.
-    /// Returns the space left below.
+    /// Returns the picture bounds, also used for playback controls.
     fn artwork(
         &self,
         c: &mut Canvas,
@@ -1148,15 +1151,23 @@ impl View {
             && self.inspector.id.is_some()
             && self.inspector.id == self.cursor;
         let h = if playable {
-            // Leave room for the file actions, inspector tabs and two rows.
-            r.h - 238.
-        } else if details {
-            (r.h * 0.36).min(r.h - 306.).max(64.)
+            // Size the poster and decoded frames alike. Only landscape video
+            // borrows space from the inspector to reach the full pane width.
+            match image.map(|img| img.size) {
+                Some([w, h]) if w > h => (r.w * h as f32 / w as f32)
+                    .ceil()
+                    .min(r.h - COMPACT_FILE_DETAILS),
+                _ => (r.h - FILE_DETAILS).min(r.w * 9. / 16.),
+            }
+            .max(116.)
         } else {
-            (r.h * 0.46).min(r.h - 232.)
+            let available = if details {
+                (r.h * 0.36).min(r.h - 306.).max(64.)
+            } else {
+                (r.h * 0.46).min(r.h - 232.)
+            };
+            available.max(0.).min(r.w * 9. / 16.)
         }
-        .max(if playable { 116. } else { 0. })
-        .min(r.w * 9. / 16.)
         .round();
         let art = Rect { h, ..r };
         if let Some(img) = image {
@@ -1167,9 +1178,8 @@ impl View {
         } else {
             block(c, art, CONTROL);
         }
-        let body = Rect::new(r.x + 20., r.y + h + 20., r.w - 40., r.h - h - 40.);
         if playable && (self.contains(art) || self.scrubbing) {
-            return body;
+            return art;
         }
         let shade = Rect::new(r.x, r.y + h - 57., r.w, 57.);
         c.shape(Shape::rect(shade).fill(hexa(SCRIM)));
@@ -1177,7 +1187,7 @@ impl View {
         c.text(label(line, title, PRIMARY, 17., SEMIBOLD));
         let line = Rect::new(r.x + 20., r.y + h - 26., r.w - 40., 16.);
         c.text(label(line, source, PRIMARY, 12., REGULAR));
-        body
+        art
     }
     fn pane(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
         if let Some(a) = self.adding.take() {
@@ -1204,9 +1214,8 @@ impl View {
         };
         let state = self.player.as_ref().map(|p| p.state.clone());
         let image = state.as_ref().and_then(|s| s.frame.as_ref()).or(image);
-        let mut body = self.artwork(c, r, image, &name(&j), &source, j.state == Done);
+        let art = self.artwork(c, r, image, &name(&j), &source, j.state == Done);
         if j.state == Done {
-            let art = Rect::new(r.x, r.y, r.w, body.y - 20. - r.y);
             match state {
                 Some(state) if state.ready => self.controls(c, art, j.id, &state),
                 _ => {
@@ -1214,6 +1223,8 @@ impl View {
                 }
             }
         }
+        let compact = j.state == Done && r.h - art.h < FILE_DETAILS;
+        let mut body = below_artwork(r, art, if compact { 10. } else { 20. });
         let mut y = body.y;
         let mut live = None;
         match j.state {
@@ -1316,9 +1327,9 @@ impl View {
                         body.w
                     };
                     fact(c, [body.x, y, wide], key, &value);
-                    y += 24.;
+                    y += if compact { 18. } else { 24. };
                 }
-                y += 8.;
+                y += if compact { 4. } else { 8. };
             }
             _ => {
                 let running = self.jobs.iter().filter(|j| j.state == Running).count();
@@ -1512,7 +1523,8 @@ impl View {
     fn add(&mut self, c: &mut Canvas, r: Rect, mut a: Adding, text: &mut dyn Backend) -> Adding {
         let site = a.host.strip_prefix("www.").unwrap_or(&a.host).to_owned();
         let Some(draft) = a.draft.clone() else {
-            let mut body = self.artwork(c, r, None, "Reading the link…", &site, false);
+            let art = self.artwork(c, r, None, "Reading the link…", &site, false);
+            let mut body = below_artwork(r, art, 20.);
             let end = [body.x + body.w, body.y];
             self.button(
                 c,
@@ -1530,7 +1542,8 @@ impl View {
             return self.adding.take().unwrap();
         };
         let site = join(&[Some(site), draft.duration.map(clock::length)]);
-        let body = self.artwork(c, r, draft.picture.as_ref(), &draft.title, &site, false);
+        let art = self.artwork(c, r, draft.picture.as_ref(), &draft.title, &site, false);
+        let body = below_artwork(r, art, 20.);
         let line = Rect::new(body.x, body.y, body.w, 14.);
         c.text(label(line, "Format", SECONDARY, 11., MEDIUM));
         let top = body.y + 22.;
@@ -1616,6 +1629,14 @@ enum Kind {
     Accent,
     Neutral,
     Small,
+}
+fn below_artwork(pane: Rect, art: Rect, padding: f32) -> Rect {
+    Rect::new(
+        pane.x + 20.,
+        art.y + art.h + padding,
+        pane.w - 40.,
+        pane.h - art.h - 2. * padding,
+    )
 }
 /// A name and its value on one 16-point line.
 fn fact(c: &mut Canvas, [x, y, w]: [f32; 3], key: &str, value: &str) {

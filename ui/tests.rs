@@ -242,6 +242,32 @@ fn metadata_log_and_selection_are_independent() {
 }
 
 #[test]
+fn landscape_preview_fits_the_pane_and_keeps_file_actions_accessible() {
+    let (mut v, mut text) = view(&[State::Done]);
+    v.preview = true;
+    v.inspector
+        .load(1, Some(serde_json::json!({"title":"Test"})));
+    for (window, picture, height) in [
+        (WIDE, [320, 180], 360.),
+        (WIDE, [320, 120], 240.),
+        ([1040., 800.], [320, 240], 480.),
+        (WIDE, [180, 320], 306.),
+        (crate::PREVIEW_LEAST, [320, 180], 204.),
+    ] {
+        v.picture = Some((1, crate::fixture(2, picture)));
+        v.draw(window[0], window[1], &mut text);
+        let bottom = crate::view::HEADER + 1. + height;
+        v.mouse = (window[0] - 10., bottom - 1.);
+        assert_eq!(v.hit(), Some(Hit::Playback(1)));
+        v.mouse.1 = bottom + 1.;
+        assert_eq!(v.hit(), None);
+        for hit in [Hit::Open(1), Hit::Reveal(1), Hit::CopyMetadata] {
+            assert!(!places(&mut v, &mut text, window, hit).is_empty());
+        }
+    }
+}
+
+#[test]
 #[ignore = "run via tests/playback.py with a local movie and null audio output"]
 fn embedded_playback() {
     use crate::player::Playback;
@@ -288,10 +314,14 @@ fn embedded_playback() {
         let canvas = v.draw(WIDE[0], WIDE[1], &mut gpu.text);
         gpu.capture(&canvas, WIDE, &dir.join("poster.png"));
     }
+    let poster = v.draw(WIDE[0], WIDE[1], &mut text);
     let now = Instant::now();
     v.follow_preview(now);
     assert!(v.player.is_none());
     v.follow_preview(now + Duration::from_millis(200));
+    // Opening the decoder must leave the poster free of loading overlays.
+    assert!(!v.player.as_ref().unwrap().state.ready);
+    assert!(poster == v.draw(WIDE[0], WIDE[1], &mut text));
     wait(&mut v, |p| p.ready && p.frame.is_some() && p.paused);
     // The windowless test uses a controlled frame budget unless running the
     // release renderer. Keep PNG readback and encoding out of the measurement.
@@ -323,7 +353,7 @@ fn embedded_playback() {
     });
     shot(&mut v, WIDE, "playing");
     v.draw(WIDE[0], WIDE[1], &mut text);
-    v.mouse = (720., 339.);
+    v.mouse = (720., 393.);
     assert_eq!(v.hit(), Some(Hit::Playback(2))); // no timeline until hover
     v.draw(WIDE[0], WIDE[1], &mut text);
     assert_eq!(v.hit(), Some(Hit::Seek(2)));
