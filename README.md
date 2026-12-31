@@ -175,8 +175,14 @@ Click a download to show its preview beside the queue. Finished videos
 start muted when the first frame loads quickly and the app has enough time
 to draw at the video’s frame rate. Otherwise, click the picture to start.
 Click again to pause or resume. The title and source appear over the video
-until you move the pointer over it to seek or unmute. Selecting another
-download or hiding the preview stops playback.
+until you move the pointer over it to seek or unmute.
+
+Double-click the video to fill the screen without interrupting playback.
+Move the pointer to the bottom for playback controls. In fullscreen, Space
+pauses or resumes playback. Double-click again or press Escape to return
+to the preview.
+
+Selecting another download or hiding the preview stops playback.
 The button at the top right, Space or Escape hides the preview.
 
 Inline playback uses Homebrew’s libmpv 2 (`brew install mpv`). The app loads

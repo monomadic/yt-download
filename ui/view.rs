@@ -13,7 +13,7 @@ use figleaf::{
     paint::{Align, Item, StrokeAlign},
     text::{Backend, TextTruncation},
 };
-use std::{collections::HashMap, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf, time::Instant};
 use yt_download::{Action, Browser, LogLine, Snapshot, State::*};
 
 // The design's colour tokens.
@@ -39,6 +39,7 @@ const SEMIBOLD: usize = 1;
 const MEDIUM: usize = 2;
 /// Height of the header, which doubles as the window's title bar.
 pub const HEADER: f32 = 51.;
+pub const FULLSCREEN_CONTROLS_ZONE: f32 = 60.;
 const FOOTER: f32 = 44.;
 const NOTICE: f32 = 40.;
 const SECTION: f32 = 30.;
@@ -115,6 +116,7 @@ pub struct View {
     pub covers: HashMap<u64, Image>,
     pub picture: Option<(u64, Image)>,
     pub player: Option<Player>,
+    pub fullscreen: bool,
     pub autoplay: Autoplay,
     pub scrubbing: bool,
     seek: (f32, f32),
@@ -528,6 +530,9 @@ impl View {
     }
     /// Scroll whatever is under the pointer.
     pub fn scroll(&mut self, by: f32) {
+        if self.fullscreen {
+            return;
+        }
         if !self.preview || self.mouse.0 < self.split {
             self.offset.0 = (self.offset.0 + by).clamp(0., self.offset.1);
             return;
@@ -577,6 +582,20 @@ impl View {
     pub fn draw(&mut self, w: f32, h: f32, text: &mut dyn Backend) -> Canvas {
         self.hits.clear();
         let mut c = Canvas::new();
+        if self.fullscreen
+            && let Some(player) = &self.player
+        {
+            let art = Rect::new(0., 0., w, h);
+            let id = player.id;
+            let state = player.state.clone();
+            draw_frame(
+                &mut c,
+                art,
+                state.frame.as_ref().or_else(|| self.poster(id)),
+            );
+            self.video_targets(&mut c, art, id, Some(&state));
+            return c;
+        }
         // The only thing behind everything else, so nothing may paint it twice.
         c.shape(Shape::rect(Rect::new(0., 0., w, h)).fill(hexa(WINDOW)));
         self.header(&mut c, w);
@@ -1014,6 +1033,7 @@ impl View {
         let Some(player) = &mut self.player else {
             return false;
         };
+        player.finish_click(Instant::now());
         match player.refresh() {
             Ok(changed) => changed,
             Err(e) => {
@@ -1030,6 +1050,36 @@ impl View {
 
     fn seek_fraction(&self) -> f64 {
         ((self.mouse.0 - self.seek.0) / self.seek.1).clamp(0., 1.) as f64
+    }
+
+    pub fn set_fullscreen(&mut self, fullscreen: bool) {
+        self.fullscreen = fullscreen;
+        self.scrubbing = false;
+        self.mouse = (-1., -1.);
+        if let Some(p) = &mut self.player {
+            p.cancel_click();
+        }
+    }
+
+    pub fn video_click(&mut self, id: u64, deadline: Instant) {
+        // Starting a stopped preview is safe on the first click. Only a
+        // play/pause toggle has to wait for a possible second press.
+        let toggle = self.player.as_ref().is_some_and(|p| !p.probing());
+        if !toggle {
+            self.transport(Hit::Playback(id));
+        }
+        if let Some(p) = self.player.as_mut().filter(|p| p.id == id) {
+            p.click(self.mouse, deadline, toggle);
+        }
+    }
+
+    pub fn video_double_click(&mut self, now: Instant) -> bool {
+        let Some(Hit::Playback(id)) = self.hit() else {
+            return false;
+        };
+        self.player
+            .as_mut()
+            .is_some_and(|p| p.id == id && p.double_click(self.mouse, now))
     }
 
     pub fn transport(&mut self, hit: Hit) {
@@ -1062,8 +1112,15 @@ impl View {
         }
     }
 
-    fn controls(&mut self, c: &mut Canvas, art: Rect, id: u64, state: &Playback) {
-        if self.contains(art) || self.scrubbing {
+    fn video_targets(&mut self, c: &mut Canvas, art: Rect, id: u64, state: Option<&Playback>) {
+        let Some(state) = state.filter(|s| s.ready) else {
+            self.target(art, Hit::Playback(id));
+            return;
+        };
+        if self.scrubbing
+            || (self.contains(art)
+                && (!self.fullscreen || self.mouse.1 >= art.h - FULLSCREEN_CONTROLS_ZONE))
+        {
             let y = art.y + art.h - 38.;
             c.shape(Shape::rect(Rect::new(art.x, y, art.w, 38.)).fill(hexa(0x101114ea)));
             let sound = Rect::new(art.x + art.w - 70., y + 5., 60., 28.);
@@ -1136,6 +1193,14 @@ impl View {
         self.target(art, Hit::Playback(id));
     }
 
+    fn poster(&self, id: u64) -> Option<&Image> {
+        self.picture
+            .as_ref()
+            .filter(|(key, _)| *key == id)
+            .map(|(_, img)| img)
+            .or_else(|| self.covers.get(&id))
+    }
+
     /// The picture across the top of the preview, with the title over it.
     /// Returns the picture bounds, also used for playback controls.
     fn artwork(
@@ -1170,11 +1235,8 @@ impl View {
         }
         .round();
         let art = Rect { h, ..r };
-        if let Some(img) = image {
-            // All of the picture in its own proportions, with bars beside or above it.
-            block(c, art, 0x000000);
-            let img = ImagePaint::new(img.clone()).scale_mode(ImageScaleMode::Fit);
-            c.shape(Shape::rect(art).paint(Paint::Image(img)));
+        if image.is_some() || playable {
+            draw_frame(c, art, image);
         } else {
             block(c, art, CONTROL);
         }
@@ -1197,8 +1259,7 @@ impl View {
         let Some(j) = self.selected().cloned() else {
             return;
         };
-        let large = self.picture.as_ref().filter(|(id, _)| *id == j.id);
-        let image = large.map(|(_, img)| img).or(self.covers.get(&j.id));
+        let image = self.poster(j.id);
         let state = match j.state {
             Done => j.finished.map(|t| match clock::day(t, self.now) {
                 day if day.contains(':') => format!("Finished at {day}"),
@@ -1216,12 +1277,7 @@ impl View {
         let image = state.as_ref().and_then(|s| s.frame.as_ref()).or(image);
         let art = self.artwork(c, r, image, &name(&j), &source, j.state == Done);
         if j.state == Done {
-            match state {
-                Some(state) if state.ready => self.controls(c, art, j.id, &state),
-                _ => {
-                    self.target(art, Hit::Playback(j.id));
-                }
-            }
+            self.video_targets(c, art, j.id, state.as_ref());
         }
         let compact = j.state == Done && r.h - art.h < FILE_DETAILS;
         let mut body = below_artwork(r, art, if compact { 10. } else { 20. });
@@ -1629,6 +1685,13 @@ enum Kind {
     Accent,
     Neutral,
     Small,
+}
+fn draw_frame(c: &mut Canvas, art: Rect, image: Option<&Image>) {
+    block(c, art, 0x000000);
+    if let Some(img) = image {
+        let img = ImagePaint::new(img.clone()).scale_mode(ImageScaleMode::Fit);
+        c.shape(Shape::rect(art).paint(Paint::Image(img)));
+    }
 }
 fn below_artwork(pane: Rect, art: Rect, padding: f32) -> Rect {
     Rect::new(

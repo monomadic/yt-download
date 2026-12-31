@@ -70,6 +70,13 @@ pub struct Player {
     commands: mpsc::Sender<Control>,
     latest: Latest,
     probe: Option<Instant>,
+    click: Option<VideoClick>,
+}
+
+struct VideoClick {
+    position: (f32, f32),
+    deadline: Instant,
+    toggle: bool,
 }
 
 impl Player {
@@ -83,6 +90,7 @@ impl Player {
             latest: latest.clone(),
             state: Playback::default(),
             probe: automatic.then(Instant::now),
+            click: None,
         };
         thread::spawn(move || {
             if let Err(e) = run(path, rx, &latest, automatic) {
@@ -94,6 +102,34 @@ impl Player {
 
     pub fn probing(&self) -> bool {
         self.probe.is_some()
+    }
+
+    // A double-click must never send a pause, even for a single frame. Keep
+    // the pending click with this decoder so it cannot affect another movie.
+    pub fn click(&mut self, position: (f32, f32), deadline: Instant, toggle: bool) {
+        self.click = Some(VideoClick {
+            position,
+            deadline,
+            toggle,
+        });
+    }
+
+    pub fn cancel_click(&mut self) {
+        self.click = None;
+    }
+
+    pub fn double_click(&mut self, (x, y): (f32, f32), now: Instant) -> bool {
+        self.click
+            .take_if(|c| now <= c.deadline && (x - c.position.0).hypot(y - c.position.1) <= 5.)
+            .is_some()
+    }
+
+    pub fn finish_click(&mut self, now: Instant) {
+        if let Some(click) = self.click.take_if(|c| now >= c.deadline)
+            && click.toggle
+        {
+            self.send(Control::Toggle);
+        }
     }
 
     /// Called after the first real frame has gone through the window renderer.
@@ -109,6 +145,7 @@ impl Player {
 
     pub fn send(&mut self, command: Control) {
         // A manual action always takes precedence over pending autoplay.
+        self.click = None;
         self.probe = None;
         let _ = self.commands.send(command);
     }

@@ -29,7 +29,7 @@ use winit::{
     dpi::{LogicalPosition, LogicalSize},
     event::*,
     event_loop::*,
-    platform::macos::WindowAttributesExtMacOS,
+    platform::macos::{WindowAttributesExtMacOS, WindowExtMacOS},
     window::{Window, WindowId},
 };
 use yt_download::{Action, Manager, Snapshot, State};
@@ -51,6 +51,8 @@ struct App {
     rx: mpsc::Receiver<Update>,
     cmd: bool,
     pressed: Option<Hit>,
+    /// Only set when the player itself put the window into simple fullscreen.
+    saved_shadow: Option<bool>,
     /// The download whose log is being followed.
     watched: Option<u64>,
     /// The size to return to when the preview closes, if opening it grew the window.
@@ -65,6 +67,20 @@ impl App {
     }
     fn key(&mut self, event: &KeyEvent) {
         use winit::keyboard::{Key, NamedKey::*};
+        if self.view.fullscreen {
+            if !event.repeat && !self.cmd {
+                match event.logical_key {
+                    Key::Named(Escape) => self.toggle_fullscreen(),
+                    Key::Named(Space) => {
+                        if let Some(player) = &self.view.player {
+                            self.view.transport(Hit::Playback(player.id));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            return;
+        }
         let hit = if self.cmd {
             match event.logical_key.to_text() {
                 _ if event.repeat => None,
@@ -248,6 +264,43 @@ impl App {
             w.set_outer_position(LogicalPosition::new(place.x, place.y));
         }
     }
+    fn redraw(&mut self, w: &Window) {
+        let start = Instant::now();
+        let size = w.inner_size().to_logical::<f32>(w.scale_factor());
+        let gpu = self.gpu.as_mut().unwrap();
+        let canvas = self.view.draw(size.width, size.height, &mut gpu.text);
+        if gpu.draw(&canvas, w)
+            && let Some(p) = &mut self.view.player
+        {
+            p.presented(start.elapsed());
+        }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        let Some(w) = self.window.clone() else { return };
+        let entering = !self.view.fullscreen;
+        // Keep the current Space, renderer and decoder. In a native fullscreen
+        // window only the contents change, leaving the user's Space intact.
+        if entering && w.fullscreen().is_none() {
+            let shadow = w.has_shadow();
+            if !w.set_simple_fullscreen(true) {
+                return;
+            }
+            self.saved_shadow = Some(shadow);
+            w.set_has_shadow(false);
+        } else if !entering && let Some(shadow) = self.saved_shadow {
+            if !w.set_simple_fullscreen(false) {
+                return;
+            }
+            w.set_has_shadow(shadow);
+            self.saved_shadow = None;
+            titlebar::centre_buttons(&w, view::HEADER);
+        }
+        self.pressed = None;
+        self.view.set_fullscreen(entering);
+        // Submit the existing frame at the new size in the same event.
+        self.redraw(&w);
+    }
     /// Take the controller's news. Returns whether there was any.
     fn receive(&mut self) -> bool {
         let mut any = false;
@@ -357,6 +410,9 @@ impl ApplicationHandler for App {
         let news = self.receive();
         self.view.follow_preview(Instant::now());
         let playback_changed = self.view.refresh_player();
+        if self.view.fullscreen && self.view.player.is_none() {
+            self.toggle_fullscreen();
+        }
         self.watch();
         self.view.now = clock::now();
         if (news || playback_changed)
@@ -379,22 +435,23 @@ impl ApplicationHandler for App {
         match e {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => {
-                let start = Instant::now();
-                let size = w.inner_size().to_logical::<f32>(scale);
-                let gpu = self.gpu.as_mut().unwrap();
-                let canvas = self.view.draw(size.width, size.height, &mut gpu.text);
-                if gpu.draw(&canvas, &w)
-                    && let Some(p) = &mut self.view.player
-                {
-                    p.presented(start.elapsed());
-                }
+                self.redraw(&w);
                 return;
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let old = self.view.hit();
+                let old_y = self.view.mouse.1;
                 self.view.mouse = position.to_logical::<f32>(scale).into();
                 if old == self.view.hit() && !self.view.scrubbing {
-                    return;
+                    if !self.view.fullscreen {
+                        return;
+                    }
+                    // Moving across the picture doesn't need another GPU frame.
+                    let top = w.inner_size().to_logical::<f32>(scale).height
+                        - view::FULLSCREEN_CONTROLS_ZONE;
+                    if (old_y >= top) == (self.view.mouse.1 >= top) {
+                        return;
+                    }
                 }
             }
             WindowEvent::CursorLeft { .. } => self.view.mouse = (-1., -1.),
@@ -404,6 +461,10 @@ impl ApplicationHandler for App {
                 ..
             } => {
                 if state.is_pressed() {
+                    if self.view.video_double_click(Instant::now()) {
+                        self.toggle_fullscreen();
+                        return;
+                    }
                     self.pressed = self.view.hit();
                     self.view.scrubbing = matches!(self.pressed, Some(Hit::Seek(_)));
                     if self.pressed.is_none() && self.view.mouse.1 < view::HEADER {
@@ -411,7 +472,16 @@ impl ApplicationHandler for App {
                     }
                 } else if let Some(hit) = self.pressed.take() {
                     if self.view.scrubbing || self.view.hit() == Some(hit) {
-                        self.action(hit)
+                        if let Hit::Playback(id) = hit {
+                            // SAFETY: read AppKit's mouse preference on the event thread.
+                            let interval = unsafe { objc2_app_kit::NSEvent::doubleClickInterval() };
+                            self.view.video_click(
+                                id,
+                                Instant::now() + Duration::from_secs_f64(interval),
+                            );
+                        } else {
+                            self.action(hit)
+                        }
                     }
                     self.view.scrubbing = false;
                 }
@@ -425,7 +495,10 @@ impl ApplicationHandler for App {
                 self.key(&event)
             }
             // AppKit puts the buttons back when it lays the title bar out.
-            WindowEvent::Resized(_) => titlebar::centre_buttons(&w, view::HEADER),
+            WindowEvent::Resized(_) if !self.view.fullscreen => {
+                titlebar::centre_buttons(&w, view::HEADER)
+            }
+            WindowEvent::Resized(_) => {}
             _ => return,
         }
         w.request_redraw();
@@ -483,6 +556,7 @@ fn main() -> Result<()> {
         rx,
         cmd: false,
         pressed: None,
+        saved_shadow: None,
         watched: None,
         before: None,
         reading: 0,

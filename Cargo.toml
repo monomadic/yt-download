@@ -48,7 +48,7 @@ features = ["NSData", "NSDictionary", "NSGeometry", "NSString", "NSThread"]
 optional = true
 [dependencies.objc2-app-kit]
 version = "0.2"
-features = ["NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSGraphics", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"]
+features = ["NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSEvent", "NSGraphics", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"]
 optional = true
 [dependencies.winit]
 default-features = false

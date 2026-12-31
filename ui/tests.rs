@@ -341,7 +341,15 @@ fn embedded_playback() {
     p.presented(draw);
     let mut shot = |v: &mut View, size: [f32; 2], name: &str| {
         if let (Some(gpu), Some(dir)) = (&mut gpu, &capture) {
+            let start = Instant::now();
             let canvas = v.draw(size[0], size[1], &mut gpu.text);
+            if matches!(name, "fullscreen" | "restored") {
+                gpu.offscreen(&canvas, size);
+                eprintln!(
+                    "First {name} frame submitted offscreen in {:?}",
+                    start.elapsed()
+                );
+            }
             gpu.capture(&canvas, size, &dir.join(format!("{name}.png")));
         }
     };
@@ -360,7 +368,47 @@ fn embedded_playback() {
     shot(&mut v, WIDE, "hover");
     v.mouse = (720., 125.);
     assert_eq!(v.hit(), Some(Hit::Playback(2)));
-    v.transport(v.hit().unwrap());
+
+    // Both transitions must paint the very same decoded frame immediately,
+    // then keep advancing past the single-click deadline without pausing.
+    let full = [1440., 900.];
+    for entering in [true, false] {
+        let before = v.player.as_ref().unwrap().state.clone();
+        let now = Instant::now();
+        v.video_click(2, now + Duration::from_millis(120));
+        v.mouse.0 += 2.;
+        assert!(v.video_double_click(now + Duration::from_millis(80)));
+        v.set_fullscreen(entering);
+        let size = if entering { full } else { WIDE };
+        let canvas = v.draw(size[0], size[1], &mut text);
+        let current = &v.player.as_ref().unwrap().state;
+        assert_eq!(current.position, before.position);
+        assert!(std::sync::Arc::ptr_eq(
+            &current.frame.as_ref().unwrap().rgba,
+            &before.frame.as_ref().unwrap().rgba
+        ));
+        assert!(current.muted && !current.paused);
+        if entering {
+            assert_eq!(canvas.items().len(), 2); // black background and video only
+            v.mouse = (100., 100.);
+            assert_eq!(v.hit(), Some(Hit::Playback(2)));
+            shot(&mut v, full, "fullscreen");
+            v.mouse = (720., full[1] - 19.);
+            v.draw(full[0], full[1], &mut text);
+            assert_eq!(v.hit(), Some(Hit::Seek(2)));
+            shot(&mut v, full, "fullscreen-controls");
+            v.mouse = (720., 450.);
+        } else {
+            shot(&mut v, WIDE, "restored");
+            v.mouse = (720., 125.);
+        }
+        assert_eq!(v.hit(), Some(Hit::Playback(2)));
+        wait(&mut v, |p| {
+            assert!(!p.paused && p.muted && p.position >= before.position);
+            p.position > before.position + 0.16 && p.frame != before.frame
+        });
+    }
+    v.video_click(2, Instant::now() + Duration::from_millis(40));
     wait(&mut v, |p| p.paused);
     let bar = places(&mut v, &mut text, WIDE, Hit::Seek(2));
     let left = bar.iter().map(|p| p.0).reduce(f32::min).unwrap();
