@@ -116,3 +116,23 @@ fn embedded_native_download() -> anyhow::Result<()> {
     assert_eq!(manager.snapshot()?[0].state, State::Done);
     Ok(())
 }
+
+#[test]
+fn clearing_hides_a_job_without_forgetting_it() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let manager = Manager::open(root.path())?;
+    let movie = root.path().join("test.mkv");
+    let add = || manager.enqueue(Download::new("https://example.org/watch", &movie));
+    let old = add()?;
+    manager.control(old, Action::Cancel)?;
+    manager.clear(&[old])?;
+    let reopened = Manager::open(root.path())?;
+    assert!(reopened.snapshot()?[0].cleared && !manager.log(old)?.is_empty());
+    // Its name is free for another, so trying it again takes the next one.
+    add()?;
+    manager.control(old, Action::Retry)?;
+    let job = &manager.snapshot()?[0];
+    assert!(!job.cleared && job.state == State::Queued);
+    assert!(job.destination.ends_with("test 2.mkv"));
+    Ok(())
+}

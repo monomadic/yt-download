@@ -3,6 +3,7 @@ mod clock;
 mod controller;
 mod design;
 mod gpu;
+mod menu;
 mod metadata;
 mod player;
 mod preview;
@@ -14,6 +15,7 @@ mod view;
 use anyhow::Result;
 use controller::{Last, Settle, Task, Update};
 use gpu::Gpu;
+use menu::Menus;
 use objc2::rc::Retained;
 use settings::{Preferences, Settings};
 use std::{
@@ -50,6 +52,7 @@ struct App {
     tx: mpsc::Sender<Task>,
     rx: mpsc::Receiver<Update>,
     cmd: bool,
+    ctrl: bool,
     pressed: Option<Hit>,
     /// Only set when the player itself put the window into simple fullscreen.
     saved_shadow: Option<bool>,
@@ -60,6 +63,9 @@ struct App {
     /// Numbers each link being read, so a cancelled one's answers are ignored.
     reading: u64,
     preferences: Retained<Preferences>,
+    menus: Retained<Menus>,
+    /// What was chosen from the menus.
+    chosen: mpsc::Receiver<Hit>,
 }
 impl App {
     fn send(&self, task: Task) {
@@ -195,7 +201,13 @@ impl App {
                 self.view.browsers = false;
                 self.send(Task::Control(id, action));
             }
-            Hit::Remove(id) => self.send(Task::Remove(id)),
+            Hit::Remove(id) => {
+                self.send(Task::Remove(id));
+                // Nothing is left to choose a format for.
+                if self.view.adding.as_ref().is_some_and(|a| a.id == Some(id)) {
+                    self.finish_adding();
+                }
+            }
             Hit::Clear => self.send(Task::Clear(self.view.finished())),
             Hit::Playback(_) | Hit::Mute(_) | Hit::Seek(_) => self.view.transport(hit),
             Hit::Open(id) => {
@@ -204,6 +216,12 @@ impl App {
                 self.send(Task::Open(id));
             }
             Hit::Reveal(id) => self.send(Task::Reveal(id)),
+            Hit::Bonbon(id) => self.send(Task::Bonbon(id)),
+            Hit::History => {
+                self.view.toggle_history();
+                self.send(Task::History(self.view.history));
+                self.menus.show_history(self.view.history);
+            }
             Hit::Setup => self.send(Task::Setup),
             Hit::Dismiss => {}
         }
@@ -306,6 +324,10 @@ impl App {
     /// Take the controller's news. Returns whether there was any.
     fn receive(&mut self) -> bool {
         let mut any = false;
+        while let Ok(hit) = self.chosen.try_recv() {
+            any = true;
+            self.action(hit);
+        }
         while let Ok(update) = self.rx.try_recv() {
             any = true;
             let v = &mut self.view;
@@ -405,6 +427,7 @@ impl ApplicationHandler for App {
         titlebar::centre_buttons(&w, view::HEADER);
         // winit made the menu while launching.
         self.preferences.add_to_menu();
+        self.menus.add_to_menu();
         self.gpu = Some(Gpu::new(Some(w.clone())));
         self.window = Some(w)
     }
@@ -461,6 +484,16 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorLeft { .. } => self.view.mouse = (-1., -1.),
             WindowEvent::MouseInput {
+                button,
+                state: ElementState::Pressed,
+                ..
+            } if button == MouseButton::Right || (button == MouseButton::Left && self.ctrl) => {
+                if let Some(job) = self.view.entry() {
+                    self.menus.open(job);
+                }
+                return;
+            }
+            WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state,
                 ..
@@ -495,7 +528,10 @@ impl ApplicationHandler for App {
                 MouseScrollDelta::LineDelta(_, y) => -y * 32.,
                 MouseScrollDelta::PixelDelta(p) => -(p.y / scale) as f32,
             }),
-            WindowEvent::ModifiersChanged(m) => self.cmd = m.state().super_key(),
+            WindowEvent::ModifiersChanged(m) => {
+                self.cmd = m.state().super_key();
+                self.ctrl = m.state().control_key();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                 self.key(&event)
             }
@@ -554,6 +590,7 @@ fn main() -> Result<()> {
     let (updates, rx) = mpsc::channel();
     thread::spawn(move || controller::control(manager, tasks, updates));
     let preferences = Preferences::new(settings, tx.clone());
+    let (choices, chosen) = mpsc::channel();
     EventLoop::new()?.run_app(&mut App {
         view,
         window: None,
@@ -561,12 +598,15 @@ fn main() -> Result<()> {
         tx,
         rx,
         cmd: false,
+        ctrl: false,
         pressed: None,
         saved_shadow: None,
         watched: None,
         before: None,
         reading: 0,
         preferences,
+        menus: Menus::new(choices),
+        chosen,
     })?;
     Ok(())
 }
@@ -654,6 +694,7 @@ fn capture(dir: &std::path::Path) -> Result<()> {
                 duration: Some(400.),
                 uploaded: Some("20261012".into()),
                 held: false,
+                cleared: false,
                 finished: match id {
                     4 => Some(now + 160),
                     3 => Some(now - 86400),
@@ -702,6 +743,38 @@ fn capture(dir: &std::path::Path) -> Result<()> {
         view.jobs.push(job);
     }
     shot(&mut view, QUEUE, "15-finished-list");
+    let mut past = View::default();
+    jobs(&mut past);
+    let mut entries = view.jobs.clone();
+    for j in &mut entries {
+        j.cleared = j.id <= 3;
+    }
+    past.covers = view.covers.clone();
+    past.set_jobs(entries);
+    shot(&mut past, QUEUE, "19-cleared");
+    past.toggle_history();
+    past.covers = view.covers.clone();
+    shot(&mut past, QUEUE, "20-history");
+    past.preview = true;
+    shot(&mut past, PREVIEW_LEAST, "21-history-smallest");
+    let (choices, chosen) = mpsc::channel();
+    let menus = Menus::new(choices);
+    let [going, done] = [&view.jobs[0], &view.jobs[4]];
+    anyhow::ensure!(menus.choose_all(done, true) == ["Delete", "Reveal", "BonBon"]);
+    anyhow::ensure!(menus.choose_all(done, false) == ["Delete", "Reveal"]);
+    anyhow::ensure!(menus.choose_all(going, true) == ["Delete"]);
+    let (a, b) = (done.id, going.id);
+    anyhow::ensure!(
+        chosen.try_iter().collect::<Vec<_>>()
+            == [
+                Hit::Remove(a),
+                Hit::Reveal(a),
+                Hit::Bonbon(a),
+                Hit::Remove(a),
+                Hit::Reveal(a),
+                Hit::Remove(b),
+            ]
+    );
     view.preview = true;
     shot(&mut view, PREVIEW_LEAST, "16-finished-list-smallest");
     view.jobs.truncate(6);

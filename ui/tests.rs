@@ -29,6 +29,7 @@ fn job(id: u64, state: State) -> Snapshot {
         uploaded: None,
         finished: None,
         held: false,
+        cleared: false,
     }
 }
 fn view(states: &[State]) -> (View, CoreText) {
@@ -609,4 +610,38 @@ fn missing_movie_keeps_the_external_open_action() {
     }
     assert!(v.message.contains("moved or deleted"));
     assert!(!places(&mut v, &mut text, WIDE, Hit::Open(1)).is_empty());
+}
+
+#[test]
+fn history_lists_what_was_cleared() {
+    let (mut v, mut text) = view(&[State::Running, State::Done, State::Done]);
+    let mut jobs = v.jobs.clone();
+    jobs.iter_mut().find(|j| j.id == 2).unwrap().cleared = true;
+    v.set_jobs(jobs);
+    let ids = |v: &View| v.jobs.iter().map(|j| j.id).collect::<Vec<_>>();
+    assert_eq!(ids(&v), [1, 3]);
+    assert!(places(&mut v, &mut text, QUEUE, Hit::History).is_empty());
+    v.toggle_history();
+    assert_eq!(ids(&v), [1, 3, 2]);
+    assert!(!places(&mut v, &mut text, QUEUE, Hit::History).is_empty());
+    assert!(places(&mut v, &mut text, QUEUE, Hit::Clear).is_empty());
+    v.select(2);
+    assert_eq!(v.escape(), Some(Hit::History));
+    v.toggle_history();
+    assert_eq!((ids(&v), v.cursor), (vec![1, 3], Some(3)));
+}
+#[test]
+fn a_right_click_finds_the_entry_under_the_pointer() {
+    let (mut v, mut text) = view(&[State::Running, State::Failed, State::Done]);
+    let retry = places(&mut v, &mut text, QUEUE, Hit::Control(2, Action::Retry));
+    for (at, want) in [
+        (retry[0], Some(2)),
+        ((300., 20.), None),
+        ((300., 630.), None),
+    ] {
+        v.mouse = at;
+        assert_eq!(v.entry().map(|j| j.id), want);
+    }
+    // The selection stays where it was.
+    assert_eq!(v.cursor, Some(1));
 }

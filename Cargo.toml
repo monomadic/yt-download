@@ -45,11 +45,11 @@ version = "0.5"
 optional = true
 [dependencies.objc2-foundation]
 version = "0.2"
-features = ["NSData", "NSDictionary", "NSGeometry", "NSString", "NSThread"]
+features = ["NSData", "NSDictionary", "NSGeometry", "NSString", "NSThread", "NSURL"]
 optional = true
 [dependencies.objc2-app-kit]
 version = "0.2"
-features = ["NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSEvent", "NSGraphics", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"]
+features = ["NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSControl", "NSEvent", "NSGraphics", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow", "NSWorkspace"]
 optional = true
 [dependencies.winit]
 default-features = false

@@ -68,6 +68,9 @@ struct Job {
     /// Still named after the site. The title replaces that once it is known.
     #[serde(default)]
     unnamed: bool,
+    /// Hidden from the list of downloads, but kept in the history.
+    #[serde(default)]
+    cleared: bool,
 }
 #[derive(Serialize, Deserialize)]
 struct Queue {
@@ -205,6 +208,7 @@ impl Store {
                 finished: None,
                 held,
                 unnamed: held,
+                cleared: false,
             });
             Ok(Some(id))
         })
@@ -218,7 +222,8 @@ fn work_dir(parent: &Path) -> Result<PathBuf> {
         .tempdir_in(parent)?
         .keep())
 }
-/// A free .mkv path named after the video.
+/// A free .mkv path named after the video. Cleared downloads give up their
+/// names, though not their movies.
 fn free_name(folder: &Path, title: &str, jobs: &[Job], except: Option<u64>) -> PathBuf {
     let mut name: String = title
         .chars()
@@ -239,7 +244,7 @@ fn free_name(folder: &Path, title: &str, jobs: &[Job], except: Option<u64>) -> P
         p.exists()
             || jobs
                 .iter()
-                .any(|j| Some(j.id) != except && j.dest.as_path() == p)
+                .any(|j| Some(j.id) != except && !j.cleared && j.dest.as_path() == p)
     };
     (1..)
         .map(|n| match n {
@@ -460,6 +465,8 @@ pub struct Snapshot {
     pub finished: Option<u64>,
     /// Its format and folder are still being chosen.
     pub held: bool,
+    /// Hidden from the list of downloads, but kept in the history.
+    pub cleared: bool,
 }
 pub struct Inspection {
     pub metadata: serde_json::Value,
@@ -620,6 +627,7 @@ impl Manager {
                     uploaded: j.uploaded.clone(),
                     finished: j.finished,
                     held: j.held,
+                    cleared: j.cleared,
                 })
                 .collect())
         })
@@ -642,6 +650,18 @@ impl Manager {
     pub fn spawn(&self, limit: usize) -> thread::JoinHandle<Result<()>> {
         let manager = self.clone();
         thread::spawn(move || manager.run(limit))
+    }
+    /// Hide these from the list of downloads, except any that are not over.
+    /// They keep everything they had, and stay in the history until `remove`.
+    pub fn clear(&self, ids: &[u64]) -> Result<()> {
+        self.0.transaction(true, |jobs| {
+            for j in jobs {
+                if ids.contains(&j.id) && matches!(j.state, Done | Cancelled | Archived) {
+                    j.cleared = true;
+                }
+            }
+            Ok(())
+        })
     }
     /// Forget a job that is no longer running, with its log, artwork and any
     /// partial data. A saved movie stays where it is.
@@ -673,7 +693,23 @@ impl Manager {
         Ok(())
     }
     pub fn control(&self, id: u64, action: Action) -> Result<()> {
-        self.0.job(id, true, |j| {
+        self.0.transaction(true, |jobs| {
+            let at = jobs
+                .iter()
+                .position(|j| j.id == id)
+                .context("unknown job")?;
+            // Another download may have taken the name since this was cleared.
+            let dest = &jobs[at].dest;
+            let renamed = if jobs[at].cleared
+                && jobs.iter().any(|j| j.id != id && j.dest == *dest)
+                && let Some(folder) = dest.parent()
+            {
+                let name = dest.file_stem().unwrap_or_default().to_string_lossy();
+                Some(free_name(folder, &name, jobs, Some(id)))
+            } else {
+                None
+            };
+            let j = &mut jobs[at];
             let note = match action {
                 Action::Pause => "Paused",
                 Action::Resume => "Resumed",
@@ -704,6 +740,11 @@ impl Manager {
                 _ => bail!("invalid action for job state"),
             };
             j.held = false;
+            // Back in the list, now that there is something to follow.
+            j.cleared = false;
+            if let Some(dest) = renamed {
+                j.dest = dest;
+            }
             log::note(&self.0.directory, id, note);
             Ok(())
         })

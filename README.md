@@ -46,7 +46,8 @@ states, destination, title, numeric progress, publication status and errors.
 Notifications coalesce and cover the manager and its clones. Refresh
 separately for edits from another process. Use `manager.control(id, Action::Pause)?`
 or the corresponding Resume, Cancel, Retry or Again action.
-`manager.log(id)?` reads a job's cleaned log. `manager.remove(id)?` forgets a job
+`manager.log(id)?` reads a job's cleaned log. `manager.clear(&ids)?` marks jobs
+that are over as `cleared` in their snapshots, and `manager.remove(id)?` forgets a job
 that is not waiting or running, and keeps its movie.
 
 Queue operations can block on disk, and `yt_download::inspect(url)` can
@@ -61,6 +62,7 @@ Run these in a second terminal. Use the numeric ID printed by add.
 
 ```sh
 ./target/debug/yt-download queue list
+./target/debug/yt-download queue history
 ./target/debug/yt-download queue pause 1
 ./target/debug/yt-download queue resume 1
 ./target/debug/yt-download queue cancel 2
@@ -72,7 +74,7 @@ The runner drains the queue and exits when idle. Start it again after
 adding or resuming jobs if it has exited. The worker limit defaults to two
 and accepts 1–16. List shows job ID, state, engine, destination, then
 current transfer bytes, total bytes, bytes/second and ETA in seconds
-when available. These numbers can reset between audio and video.
+when available. History also lists cleared jobs. These numbers can reset between audio and video.
 
 Pause and cancel stop extraction or signal the Rust workers. A blocking read
 or container operation can take time to return. Resume requeues paused jobs.
@@ -195,10 +197,11 @@ player, including when libmpv is unavailable.
 | Return | Pause, Resume, Retry, Download again or Open |
 | Space | Show or hide the preview, or tick **Always choose this quality** while adding a link |
 | L, H | Show the preview, or hide it to go back to the queue |
-| Escape | While adding a link, download it with the defaults |
-| Delete | Cancel an unfinished download, remove any other from the list |
+| Escape | While adding a link, download it with the defaults. Otherwise hide the preview, then leave the history |
+| Delete | Cancel an unfinished download, delete the entry of any other |
 | Command-V | Save the link on the clipboard, then offer its formats |
 | Command-R | Show a finished download in Finder |
+| Command-Y | Show the history, or go back to the downloads |
 | Command-B | Set up the browser extension |
 | Command-, | Open Settings |
 
@@ -209,12 +212,17 @@ can remove it. If you back out of the choice, close the app, paste another link
 or the link cannot be read yet, it downloads with the defaults: the quality
 you always choose, the best with that setting on, or else the size used last time. A folder that is gone is replaced
 by the last one that worked, or Downloads. Cancelling keeps partial data, so trying again can continue from it.
-Removing deletes the download's partial data, log and artwork, but never the
+Deleting an entry also deletes its partial data, log and artwork, but never the
 saved movie.
 
+Right-click a download for **Delete**, **Reveal** (in Finder) and, if Bonbon is
+installed, **BonBon** to reveal the movie there. Delete cancels a download that
+is still going.
+
 Finished, cancelled and already saved downloads share the Finished list, each
-with its status. **Clear** above it removes them all in the same way, which
-includes the partial data of cancelled ones.
+with its status. **Clear** above it only hides them. **View → History** lists
+every download that was not deleted, cleared or not. Cancelled ones keep their
+partial data there, and trying one again puts it back in the queue.
 
 **Settings**, in the yt-download menu, has three checkboxes:
 

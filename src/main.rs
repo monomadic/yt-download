@@ -47,8 +47,11 @@ fn queue(args: &[String]) -> Result<()> {
             }
             println!("{}", manager.enqueue(request)?);
         }
-        [cmd] if cmd == "list" => {
+        [cmd] if cmd == "list" || cmd == "history" => {
             for j in manager.snapshot()? {
+                if j.cleared && cmd == "list" {
+                    continue;
+                }
                 let progress = j
                     .progress
                     .map(|p| {
@@ -99,7 +102,7 @@ fn queue(args: &[String]) -> Result<()> {
             },
         )?,
         _ => bail!(
-            "queue add URL OUTPUT.mkv [--format FORMAT] [--cookies-from-browser BROWSER] [--native] | inspect URL | list | run [N] | pause/resume/cancel/retry/again ID"
+            "queue add URL OUTPUT.mkv [--format FORMAT] [--cookies-from-browser BROWSER] [--native] | inspect URL | list | history | run [N] | pause/resume/cancel/retry/again ID"
         ),
     }
     Ok(())

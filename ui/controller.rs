@@ -28,11 +28,16 @@ pub enum Task {
     Settle(Settle),
     Folder(PathBuf),
     Control(u64, Action),
+    /// Delete a download's entry, cancelling it first if it is not over.
     Remove(u64),
-    /// Remove these, except any that have started again.
+    /// Hide these, except any that have started again.
     Clear(Vec<u64>),
     Open(u64),
     Reveal(u64),
+    /// Reveal in Bonbon.
+    Bonbon(u64),
+    /// Whether cleared downloads are listed, and so need their artwork.
+    History(bool),
     Copy(String),
     Settings(Settings),
     Setup,
@@ -175,14 +180,12 @@ end run"#;
     );
     Ok(None)
 }
-fn clear(manager: &Manager, ids: &[u64]) -> Result<()> {
-    let over = |s| matches!(s, State::Done | State::Cancelled | State::Archived);
-    for job in manager.snapshot()? {
-        if ids.contains(&job.id) && over(job.state) {
-            manager.remove(job.id)?;
-        }
+fn delete(manager: &Manager, id: u64) -> Result<()> {
+    let job = manager.snapshot()?.into_iter().find(|j| j.id == id);
+    if job.is_some_and(|j| matches!(j.state, State::Queued | State::Paused | State::Running)) {
+        manager.control(id, Action::Cancel)?;
     }
-    Ok(())
+    manager.remove(id)
 }
 /// The saved movie of a finished download.
 fn movie(manager: &Manager, id: u64) -> Result<PathBuf> {
@@ -219,6 +222,7 @@ struct Controller {
     /// running is only retried now and then.
     started: Option<Instant>,
     watched: Option<u64>,
+    history: bool,
 }
 impl Controller {
     fn send(&self, update: Update) {
@@ -280,10 +284,16 @@ impl Controller {
                 manager.control(id, action)?;
                 self.started = None;
             }
-            Task::Remove(id) => manager.remove(id)?,
-            Task::Clear(ids) => clear(&manager, &ids)?,
+            Task::Remove(id) => delete(&manager, id)?,
+            Task::Clear(ids) => manager.clear(&ids)?,
             Task::Open(id) => open(&[movie(&manager, id)?.as_os_str()])?,
             Task::Reveal(id) => open(&["-R".as_ref(), movie(&manager, id)?.as_os_str()])?,
+            Task::Bonbon(id) => open(&[
+                "-b".as_ref(),
+                crate::menu::BONBON.as_ref(),
+                movie(&manager, id)?.as_os_str(),
+            ])?,
+            Task::History(on) => self.history = on,
             Task::Copy(text) => copy(&text)?,
             Task::Settings(settings) => settings.save(&manager)?,
             Task::Setup => {
@@ -337,6 +347,7 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
         runner: None,
         started: None,
         watched: None,
+        history: false,
     };
     // Links whose choice was cut short when the app last closed.
     for j in c.manager.snapshot().unwrap_or_default() {
@@ -352,8 +363,11 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
     let mut logs: HashMap<u64, usize> = HashMap::new();
     let mut metadata_stamp = None;
     let mut trouble = String::new();
+    // Whether artwork is still waiting to be loaded.
+    let mut behind = false;
     loop {
-        match rx.recv_timeout(Duration::from_millis(300)) {
+        let wait = if behind { 0 } else { 300 };
+        match rx.recv_timeout(Duration::from_millis(wait)) {
             Ok(task) => {
                 if let Task::Watch(_) = task {
                     logs.clear();
@@ -378,9 +392,19 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
             }
         };
         c.run_queue(&jobs);
-        for j in &jobs {
+        let listed = |j: &&Snapshot| c.history || !j.cleared;
+        // A long history loads its artwork a few at a time, newest first, so
+        // that clicks are still answered in between.
+        let mut budget = 16;
+        behind = false;
+        for j in jobs.iter().rev().filter(listed) {
+            if budget == 0 {
+                behind = true;
+                break;
+            }
             let has = known.contains(&j.id);
             if !has && let Some(img) = preview::thumbnail(&c.manager, j.id) {
+                budget -= 1;
                 known.insert(j.id);
                 c.send(Update::Thumbnail(j.id, img));
             }
@@ -394,9 +418,10 @@ pub fn control(manager: Manager, rx: mpsc::Receiver<Task>, tx: mpsc::Sender<Upda
                 }
             }
         }
-        // Release tracking state for removed downloads.
-        known.retain(|id| jobs.iter().any(|j| j.id == *id));
-        finished.retain(|id| jobs.iter().any(|j| j.id == *id));
+        // Release tracking state for downloads that are no longer listed.
+        let shown: HashSet<_> = jobs.iter().filter(listed).map(|j| j.id).collect();
+        known.retain(|id| shown.contains(id));
+        finished.retain(|id| shown.contains(id));
         if let Some(id) = c.watched
             && let Ok(log) = c.manager.log(id)
             && logs.insert(id, log.len()) != Some(log.len())
@@ -435,11 +460,48 @@ fn clearing_spares_what_is_still_going() {
         manager.control(id, Action::Cancel).unwrap();
     }
     // `again` was listed when Clear was clicked, but is waiting by now.
-    clear(&manager, &[gone, again]).unwrap();
-    let left: Vec<_> = manager.snapshot().unwrap().iter().map(|j| j.id).collect();
-    assert_eq!(left, [again, unlisted]);
-    // A second click finds nothing and says nothing.
-    clear(&manager, &[gone]).unwrap();
+    manager.clear(&[gone, again]).unwrap();
+    let all = || manager.snapshot().unwrap();
+    let cleared: Vec<_> = all().iter().map(|j| (j.id, j.cleared)).collect();
+    assert_eq!(cleared, [(gone, true), (again, false), (unlisted, false)]);
+    // Deleting forgets for good, whether it was over or still waiting.
+    for id in [gone, again] {
+        delete(&manager, id).unwrap();
+    }
+    let left: Vec<_> = all().iter().map(|j| j.id).collect();
+    assert_eq!(left, [unlisted]);
+}
+#[test]
+fn artwork_follows_what_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = Manager::open(dir.path()).unwrap();
+    let image = crate::fixture(0, [320, 180]);
+    for n in 0..20 {
+        let to = dir.path().join(format!("{n}.mkv"));
+        let request = yt_download::Download::new("https://example.org/watch", to);
+        let id = manager.enqueue(request).unwrap();
+        manager.control(id, Action::Cancel).unwrap();
+        preview::save(&manager, id, &image, &image).unwrap();
+    }
+    let ids: Vec<_> = (2..=20).collect();
+    manager.clear(&ids).unwrap();
+    let (tx, tasks) = mpsc::channel();
+    let (updates, rx) = mpsc::channel();
+    let worker = thread::spawn(move || control(manager, tasks, updates));
+    let covers = |n: usize| -> Vec<u64> {
+        let mut found = vec![];
+        while found.len() < n {
+            if let Update::Thumbnail(id, _) = rx.recv_timeout(Duration::from_secs(5)).unwrap() {
+                found.push(id);
+            }
+        }
+        found
+    };
+    assert_eq!(covers(1), [1]);
+    tx.send(Task::History(true)).unwrap();
+    assert_eq!(covers(19), (2..=20).rev().collect::<Vec<_>>());
+    drop(tx);
+    worker.join().unwrap();
 }
 
 #[test]

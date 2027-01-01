@@ -70,14 +70,19 @@ pub enum Hit {
     Folder,
     Download,
     Control(u64, Action),
+    /// Delete a download's entry. Its movie stays.
     Remove(u64),
-    /// Remove everything listed as finished.
+    /// Hide everything listed as finished. It stays in the history.
     Clear,
     Playback(u64),
     Seek(u64),
     Mute(u64),
     Open(u64),
     Reveal(u64),
+    /// Reveal in Bonbon.
+    Bonbon(u64),
+    /// List every download that was not deleted, or go back.
+    History,
     Details(bool),
     CopyMetadata,
     /// Copy the log.
@@ -130,7 +135,12 @@ struct PreviewLayout {
 #[derive(Default)]
 pub struct View {
     layout: Option<PreviewLayout>,
+    /// The downloads listed now.
     pub jobs: Vec<Snapshot>,
+    /// Those, and the cleared ones.
+    all: Vec<Snapshot>,
+    /// Whether cleared downloads are listed too.
+    pub history: bool,
     pub covers: HashMap<u64, Image>,
     pub picture: Option<(u64, Image)>,
     pub player: Option<Player>,
@@ -347,7 +357,7 @@ fn discard(j: &Snapshot) -> Option<(&'static str, Hit)> {
     Some(match j.state {
         Running | Queued | Paused => ("Cancel", Hit::Control(j.id, Action::Cancel)),
         Recording => return None,
-        _ => ("Remove", Hit::Remove(j.id)),
+        _ => ("Delete", Hit::Remove(j.id)),
     })
 }
 
@@ -502,8 +512,29 @@ impl View {
         self.hits.push((r, hit));
         self.contains(r)
     }
-    pub fn set_jobs(&mut self, mut jobs: Vec<Snapshot>) {
+    pub fn set_jobs(&mut self, jobs: Vec<Snapshot>) {
+        self.all = jobs;
+        self.list();
+    }
+    pub fn toggle_history(&mut self) {
+        self.history = !self.history;
+        self.list();
+        self.offset.0 = 0.;
+        self.follow = true;
+    }
+    /// The download whose row is under the pointer.
+    pub fn entry(&self) -> Option<&Snapshot> {
+        let id = self.hits.iter().find_map(|(r, hit)| match hit {
+            Hit::Select(id) if self.contains(*r) => Some(*id),
+            _ => None,
+        })?;
+        self.jobs.iter().find(|j| j.id == id)
+    }
+    /// Arrange the downloads to list.
+    fn list(&mut self) {
         self.invalidate_layout();
+        let listed = self.all.iter().filter(|j| self.history || !j.cleared);
+        let mut jobs: Vec<_> = listed.cloned().collect();
         // Work in progress in the order it will run, everything else newest first.
         jobs.sort_by_key(|j| {
             let rank = match j.state {
@@ -594,8 +625,10 @@ impl View {
             Some(Hit::Defaults)
         } else if !self.message.is_empty() {
             Some(Hit::Dismiss)
+        } else if self.preview {
+            Some(Hit::Toggle)
         } else {
-            self.preview.then_some(Hit::Toggle)
+            self.history.then_some(Hit::History)
         }
     }
     pub fn delete(&self) -> Option<Hit> {
@@ -782,7 +815,8 @@ impl View {
     fn header(&mut self, c: &mut Canvas, w: f32, progress: Option<&mut Canvas>) {
         // The window's close, minimise and zoom buttons sit left of the title.
         let r = Rect::new(104., 16., 200., 20.);
-        c.text(label(r, "Downloads", PRIMARY, 15., SEMIBOLD));
+        let title = if self.history { "History" } else { "Downloads" };
+        c.text(label(r, title, PRIMARY, 15., SEMIBOLD));
         if self.jobs.is_empty() && self.adding.is_none() {
             return;
         }
@@ -826,6 +860,9 @@ impl View {
     fn footer(&mut self, c: &mut Canvas, w: f32, h: f32, text: &mut dyn Backend) {
         let top = h - FOOTER;
         let mut commands: Vec<(&str, &str, Hit)> = vec![];
+        if self.history && self.adding.is_none() {
+            commands.push(("⌘Y", "Downloads", Hit::History));
+        }
         if let Some(a) = &self.adding {
             if a.draft.is_some() {
                 commands.push(("return", "Download", Hit::Download));
@@ -1073,7 +1110,8 @@ impl View {
                     put(&mut list, [r.x + 8., y], &[], |c| {
                         section_header::draw_with_layout(c, size, &inputs, [MEDIUM], text)
                     });
-                    if g == FINISHED {
+                    // Clearing hides nothing here.
+                    if g == FINISHED && !self.history {
                         // In line with the rows' own text, with room around it to click.
                         let hit = Rect::new(r.x + r.w - 60., y, 52., section_height);
                         let hover = self.target(hit, Hit::Clear);
