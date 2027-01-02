@@ -5,9 +5,10 @@
 //!
 //! | Module | Node | Module | Node |
 //! |---|---|---|---|
-//! | section_header | 22:18 | row_selected | 34:1323 (`--own`) |
+//! | section_header | 22:18 | row_selected | 22:47 (`--own`) |
 //! | row_progress | 22:52 | row_text | 22:95 |
 //! | row_failed | 22:116 | button_small | button in 22:111 |
+//! | row_error | 22:100 (`--own`) | button_line | 70:2686 |
 //! | toggle_on, toggle_off | 34:1592, 34:1300 | command | 22:5 |
 //! | transfer | 33:742 | log_header, log_line | 33:755, 32:628 |
 //! | choice_on, choice_off | 32:643, 32:639 | save_row | 36:1748 |
@@ -21,7 +22,7 @@ macro_rules! pieces {
     ($($name:ident)*) => { $(#[rustfmt::skip] #[allow(warnings, clippy::all)] pub mod $name;)* };
 }
 pieces!(
-    button button_accent button_small check choice_off choice_on command log_header log_line
-    play_circle play_mark preview_details row_failed row_progress row_selected row_text save_row section_header toggle_off
+    button button_accent button_line button_small check choice_off choice_on command log_header log_line
+    play_circle play_mark preview_details row_error row_failed row_progress row_selected row_text save_row section_header toggle_off
     toggle_on transfer
 );

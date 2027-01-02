@@ -34,19 +34,19 @@ pub mod node {
 // Each root axis: None uses authored/hug sizing; Some(value) supplies its size, clamped to min/max.
 pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 2], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 5], figleaf::Error> {
     // Body [22:95]
-    let mut tree = Tree::new(Node::column().size([543.0, 36.0]).width(Sizing::Fill).height(Sizing::Hug).gap(2.0));
+    let mut tree = Tree::new(Node::column().size([555.0, 36.0]).width(Sizing::Fill).height(Sizing::Hug).gap(2.0));
     let node_0 = tree.root();
     // Body / Title line [22:96]
-    let node_1 = tree.add(node_0, Node::row().size([543.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug).gap(16.0).align(LayoutAlign::Min, LayoutAlign::Center));
+    let node_1 = tree.add(node_0, Node::row().size([555.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug).gap(16.0).align(LayoutAlign::Min, LayoutAlign::Center));
     // Body / Title line / Title [22:97]
-    let node_2 = tree.add(node_1, Node::fixed([490.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
+    let node_2 = tree.add(node_1, Node::fixed([502.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
     // Body / Title line / Status [22:98]
     let node_3 = tree.add(node_1, Node::fixed([37.0, 16.0]).width(Sizing::Hug).height(Sizing::Hug));
     // Body / Detail [22:99]
-    let node_4 = tree.add(node_0, Node::fixed([543.0, 16.0]).width(Sizing::Fill).height(Sizing::Hug));
-    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 490.0, 18.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
+    let node_4 = tree.add(node_0, Node::fixed([555.0, 16.0]).width(Sizing::Fill).height(Sizing::Hug));
+    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(14.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 502.0, 18.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
     let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.status).font(fonts[1]).size(12.0, 16.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 37.0, 16.0)).wrap();
-    let text_4 = Text::rich(vec![figleaf::text::TextRun::new(inputs.detail).font(fonts[1]).size(12.0, 16.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 543.0, 16.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
+    let text_4 = Text::rich(vec![figleaf::text::TextRun::new(inputs.detail).font(fonts[1]).size(12.0, 16.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 555.0, 16.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
     let solved = tree.solve_measured(size, |node, width| {
         if node == node_2 { return text_2.measure(backend, width).map(Some); }
         if node == node_3 { return text_3.measure(backend, width).map(Some); }

@@ -12,8 +12,8 @@ pub mod node {
 }
 // None uses authored/hug root sizing. Some(size) supplies a root size, clamped to min/max.
 pub fn selection_layout(size: Option<[f32; 2]>) -> Result<[Rect; 1], figleaf::Error> {
-    // Queue row [34:1323]
-    let tree = Tree::new(Node::row().size([664.0, 62.0]).width(Sizing::Fill).paddings([12.0, 0.0, 12.0, 0.0]).gap(12.0).align(LayoutAlign::Min, LayoutAlign::Center));
+    // State=Downloading, Highlight=Selected [22:47]
+    let tree = Tree::new(Node::row().size([664.0, 62.0]).paddings([6.0, 0.0, 6.0, 0.0]).gap(12.0).align(LayoutAlign::Min, LayoutAlign::Center));
     let node_0 = tree.root();
     let solved = match size { Some(size) => tree.solve(size)?, None => tree.solve_natural()? };
     Ok([solved[node_0]])
@@ -26,9 +26,10 @@ pub fn draw_selection(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<(),
 /// Draw and return the same boxes for hit testing.
 pub fn draw_with_layout(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<[Rect; 1], figleaf::Error> {
     let boxes = selection_layout(size)?;
-    // Resolved binding: node.itemSpacing, node.paddingLeft, node.paddingRight: space/space-12 [VariableID:21:21] (mode 21:0) = 12
+    // Resolved binding: node.itemSpacing: space/space-12 [VariableID:21:21] (mode 21:0) = 12
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-row [VariableID:21:27] (mode 21:0) = 10
-    // Queue row [34:1323]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([10.0, 10.0, 10.0, 10.0]).strokes([2.0, 2.0, 2.0, 2.0], [0.9647059, 1.0, 0.0, 1.0], StrokeAlign::Inside).stroke_cap(StrokeCap::Butt).stroke_join(StrokeJoin::Miter).stroke_miter_limit(4.0).dash_pattern(vec![2.0, 2.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    // Resolved binding: strokes[0].color: color/tint [VariableID:77:1865] (mode 21:0) = {"r":0.7981511950492859,"g":0.6368895769119263,"b":0.9952486753463745,"a":0.6800000071525574}
+    // State=Downloading, Highlight=Selected [22:47]
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([10.0, 10.0, 10.0, 10.0]).fill([1.0, 1.0, 1.0, 0.09]).strokes([0.5, 0.5, 0.5, 0.5], [0.7981512, 0.6368896, 0.9952487, 0.68], StrokeAlign::Inside).stroke_cap(StrokeCap::Butt).stroke_join(StrokeJoin::Miter).stroke_miter_limit(4.0).dash_pattern(vec![2.0, 2.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
     Ok(boxes)
 }

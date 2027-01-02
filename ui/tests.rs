@@ -645,3 +645,53 @@ fn a_right_click_finds_the_entry_under_the_pointer() {
     // The selection stays where it was.
     assert_eq!(v.cursor, Some(1));
 }
+
+#[test]
+fn figma_queue_uses_tinted_states_and_compact_row_geometry() {
+    use figleaf::{Paint, paint::Item};
+    let (mut v, mut text) = view(&[State::Running, State::Failed, State::Done]);
+    for width in [680., 1440.] {
+        let frame = v.draw(width, 640., &mut text);
+        let mut selection = false;
+        let mut failure = false;
+        let mut retry = false;
+        let mut status = false;
+        let mut finished = false;
+        for item in frame.live.items() {
+            match item {
+                Item::Shape(s) => {
+                    let r = s.transform.bounds(s.rect);
+                    if r.w == width - 16. && r.h == 62. {
+                        if let Some(Paint::Solid(color)) = s.fills.first() {
+                            selection |= *color == [1., 1., 1., 0.09];
+                            failure |= *color == [1., 0., 0., 0.15];
+                        }
+                    }
+                    retry |= s.stroke.is_some_and(|stroke| {
+                        s.stroke_weights == Some([1.; 4])
+                            && stroke.color[0] > 0.95
+                            && stroke.color[1] == 1.
+                            && stroke.color[2] == 0.
+                    }) && r.h == 24.;
+                }
+                Item::Text(t) => {
+                    let r = t.transform.bounds(t.rect);
+                    if t.string == "Download 1" {
+                        assert_eq!(r.x, 111.); // 8 + 6 + 85 + 12
+                    }
+                    if t.string.contains("sec left") && r.y < 152. {
+                        status = t.size == 12.;
+                    }
+                    if t.string == "Download 3" {
+                        finished = t.color == figleaf::hex(0xf6f6fb) && r.x == 128.;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            selection && failure && retry && status && finished,
+            "width={width}: selection={selection} failure={failure} retry={retry} status={status} finished={finished}"
+        );
+    }
+}

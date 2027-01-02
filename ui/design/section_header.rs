@@ -9,7 +9,7 @@ use figleaf::layout::{Node, Sizing, Tree, Align as LayoutAlign};
 /// What the app fills in. `Default` is the design’s own words and icons.
 #[derive(Clone, Copy, Debug)]
 pub struct Inputs<'a> {
-    /// Section header / Title
+    /// Section header / Frame 2 / Title
     pub title: &'a str,
     /// Section header / Count
     pub count: &'a str,
@@ -23,26 +23,32 @@ impl Default for Inputs<'_> {
 pub mod node {
     #![allow(dead_code)]
     pub const ROOT: usize = 0;
-    pub const TITLE: usize = 1;
-    pub const COUNT: usize = 2;
+    pub const FRAME_2: usize = 1;
+    pub const POLYGON_1: usize = 2;
+    pub const TITLE: usize = 3;
+    pub const COUNT: usize = 4;
 }
 // Each root axis: None uses authored/hug sizing; Some(value) supplies its size, clamped to min/max.
-pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 3], figleaf::Error> {
+pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 5], figleaf::Error> {
     // Section header [22:18]
     let mut tree = Tree::new(Node::row().size([664.0, 30.0]).paddings([12.0, 0.0, 12.0, 0.0]).gap(8.0).align(LayoutAlign::Min, LayoutAlign::Center));
     let node_0 = tree.root();
-    // Section header / Title [22:19]
-    let node_1 = tree.add(node_0, Node::fixed([60.0, 14.0]).width(Sizing::Hug).height(Sizing::Hug));
+    // Section header / Frame 2 [70:2494]
+    let node_1 = tree.add(node_0, Node::row().size([70.0, 14.0]).width(Sizing::Hug).height(Sizing::Hug).gap(6.0).align(LayoutAlign::Min, LayoutAlign::Center));
+    // Section header / Frame 2 / Polygon 1 [70:2439]
+    let node_2 = tree.add(node_1, Node::fixed([4.0, 4.0]).rotation(-90.0));
+    // Section header / Frame 2 / Title [22:19]
+    let node_3 = tree.add(node_1, Node::fixed([60.0, 14.0]).width(Sizing::Hug).height(Sizing::Hug));
     // Section header / Count [22:20]
-    let node_2 = tree.add(node_0, Node::fixed([7.0, 14.0]).width(Sizing::Hug).height(Sizing::Hug));
-    let text_1 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 60.0, 14.0)).wrap();
-    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.count).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 7.0, 14.0)).wrap();
+    let node_4 = tree.add(node_0, Node::fixed([7.0, 14.0]).width(Sizing::Hug).height(Sizing::Hug));
+    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.title).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 60.0, 14.0)).wrap();
+    let text_4 = Text::rich(vec![figleaf::text::TextRun::new(inputs.count).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 7.0, 14.0)).wrap();
     let solved = tree.solve_measured(size, |node, width| {
-        if node == node_1 { return text_1.measure(backend, width).map(Some); }
-        if node == node_2 { return text_2.measure(backend, width).map(Some); }
+        if node == node_3 { return text_3.measure(backend, width).map(Some); }
+        if node == node_4 { return text_4.measure(backend, width).map(Some); }
         Ok(None)
     })?;
-    Ok([solved[node_0], solved[node_1], solved[node_2]])
+    Ok([solved[node_0], solved[node_1], solved[node_2], solved[node_3], solved[node_4]])
 }
 
 pub fn draw_selection(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<(), figleaf::Error> {
@@ -50,17 +56,21 @@ pub fn draw_selection(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &Inpu
 }
 
 /// Draw and return the same boxes for hit testing.
-pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 3], figleaf::Error> {
+pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 1], backend: &mut dyn figleaf::text::Backend) -> Result<[Rect; 5], figleaf::Error> {
     let boxes = selection_layout(size, inputs, fonts, backend)?;
     // Resolved binding: node.itemSpacing: space/space-8 [VariableID:21:20] (mode 21:0) = 8
     // Resolved binding: node.paddingLeft, node.paddingRight: space/space-12 [VariableID:21:21] (mode 21:0) = 12
     // Section header [22:18]
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    // Section header / Frame 2 [70:2494]
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).transform(Transform::translation(boxes[1].x, boxes[1].y)));
+    // Section header / Frame 2 / Polygon 1 [70:2439]
+    canvas.shape(Shape::polygon(Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h), 3).fill([0.8509804, 0.8509804, 0.8509804, 1.0]).transform(Transform::new([[0.0, -1.0, boxes[2].x], [1.0, 0.0, boxes[2].y]])));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-secondary [VariableID:21:11] (mode 21:0) = {"r":0.686274528503418,"g":0.6941176652908325,"b":0.7411764860153198,"a":1}
-    // Section header / Title [22:19]
-    canvas.text(Text::new(inputs.title, Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[1].x, boxes[1].y)));
+    // Section header / Frame 2 / Title [22:19]
+    canvas.text(Text::new(inputs.title, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-tertiary [VariableID:21:12] (mode 21:0) = {"r":0.5215686559677124,"g":0.5333333611488342,"b":0.5803921818733215,"a":1}
     // Section header / Count [22:20]
-    canvas.text(Text::new(inputs.count, Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h)).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0).color([0.52156866, 0.53333336, 0.5803922, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[2].x, boxes[2].y)));
+    canvas.text(Text::new(inputs.count, Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).font(fonts[0]).size(11.0, 14.0).letter_spacing(0.0).color([0.52156866, 0.53333336, 0.5803922, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Center).wrap().transform(Transform::translation(boxes[4].x, boxes[4].y)));
     Ok(boxes)
 }

@@ -21,7 +21,7 @@ use yt_download::{Action, Browser, LogLine, Snapshot, State::*};
 const WINDOW: u32 = 0x080010f0;
 const QUEUE_TINT: u32 = 0xffffff0a;
 const PREVIEW_TINT: u32 = 0xc800ff0a;
-const RAISED: u32 = 0x17171b;
+const RAISED: u32 = 0x100120;
 pub(crate) const CONTROL: u32 = 0x41424b;
 const CONTROL_HOVER: u32 = 0x5a5b67;
 const LINE: u32 = 0x393a42;
@@ -30,7 +30,6 @@ pub(crate) const PRIMARY: u32 = 0xf6f6fb;
 pub(crate) const SECONDARY: u32 = 0xafb1bd;
 const TERTIARY: u32 = 0x858894;
 const ACCENT: u32 = 0xf6ff00;
-const SUCCESS: u32 = 0x00ffa6;
 const ACCENT_HOVER: u32 = 0xfaff75;
 const ON_ACCENT: u32 = 0x1a0a00;
 const DANGER: u32 = 0xff8c84;
@@ -387,7 +386,10 @@ fn put<const N: usize>(
             match item {
                 Item::Text(t) => t.color = swap(t.color).unwrap_or(t.color),
                 Item::Shape(s) => {
-                    for fill in &mut s.fills {
+                    if let Some(stroke) = &mut s.stroke {
+                        stroke.color = swap(stroke.color).unwrap_or(stroke.color);
+                    }
+                    for fill in s.fills.iter_mut().chain(s.stroke_paints.iter_mut()) {
                         if let Paint::Solid(color) = fill {
                             *color = swap(*color).unwrap_or(*color);
                         }
@@ -464,22 +466,43 @@ fn append_edited(c: &mut Canvas, at: [f32; 2], piece: &Canvas, edit: impl Fn(&mu
 }
 
 /// A full-width dashed vector can exceed Figleaf's 256-region limit.
-/// Use the exported corners and repeat the straight 2-on, 2-off edges.
-fn selection(c: &mut Canvas, r: Rect) {
+/// Paint the exported fill once, then tile the straight segments of its border.
+fn row_highlight(c: &mut Canvas, r: Rect, failed: bool) {
     let mut ends = Canvas::new();
-    row_selected::draw_selection(&mut ends, Some([28., r.h])).expect("queue selection layout");
+    let size = Some([28., r.h]);
+    if failed {
+        row_error::draw_selection(&mut ends, size)
+    } else {
+        row_selected::draw_selection(&mut ends, size)
+    }
+    .expect("queue highlight layout");
+    let Some(Item::Shape(style)) = ends.items().first() else {
+        return;
+    };
+    let Some(stroke) = style.stroke else { return };
+    let weight = style.stroke_weights.map_or(stroke.width, |w| w[0]);
+    let mut fill = style.clone();
+    fill.rect.w = r.w;
+    fill.stroke = None;
+    fill.stroke_paints.clear();
+    fill.stroke_weights = None;
+    c.shape(fill.transform(Transform::translation(r.x, r.y)));
+    let mut border = style.clone();
+    border.fills.clear();
+    let mut corners = Canvas::new();
+    corners.shape(border);
     for (left, x) in [(0., r.x), (16., r.x + r.w - 28.)] {
-        let mut edge = ends.clone();
+        let mut edge = corners.clone();
         edge.intersect_clip(Clip::rounded_rect(Rect::new(left, 0., 12., r.h), [0.; 4]));
         c.append_at(edge, [x, r.y]);
     }
     let mut tile = Canvas::new();
-    block(&mut tile, Rect::new(1., 0., 2., 2.), ACCENT);
+    tile.shape(Shape::rect(Rect::new(1., 0., 2., weight)).fill(stroke.color));
     let width = r.w - 24.;
     let period = width / (width / 4.).floor();
-    let pattern = Pattern::new(tile, [4., 2.]).spacing([period / 4. - 1., 0.]);
-    for y in [r.y, r.y + r.h - 2.] {
-        let line = Rect::new(r.x + 12., y, width, 2.);
+    let pattern = Pattern::new(tile, [4., weight]).spacing([period / 4. - 1., 0.]);
+    for y in [r.y, r.y + r.h - weight] {
+        let line = Rect::new(r.x + 12., y, width, weight);
         c.shape(Shape::rect(line).paint(Paint::Pattern(pattern.clone())));
     }
 }
@@ -945,6 +968,10 @@ impl View {
                 let i = button_small::Inputs { label: name };
                 button_small::selection_layout(hug, &i, font, text)
             }
+            Kind::Line => {
+                let i = button_line::Inputs { label: name };
+                button_line::selection_layout(hug, &i, font, text)
+            }
         }
         .expect("the design's own layout solves")[0];
         let r = Rect::new(if right { x - size.w } else { x }, y, size.w, size.h);
@@ -965,6 +992,10 @@ impl View {
             Kind::Small => {
                 let i = button_small::Inputs { label: name };
                 button_small::draw_with_layout(c, hug, &i, font, text)
+            }
+            Kind::Line => {
+                let i = button_line::Inputs { label: name };
+                button_line::draw_with_layout(c, hug, &i, font, text)
             }
         });
         r
@@ -1162,17 +1193,19 @@ impl View {
         // While a link is being added nothing in the queue is shown beside it.
         let selected = self.adding.is_none() && self.cursor == Some(j.id);
         if selected {
-            selection(c, r);
+            row_highlight(c, r, false);
         } else if self.contains(r) {
             c.shape(Shape::rect(r).radius(10.).fill(hex(RAISED)));
+        } else if j.state == Failed {
+            row_highlight(c, r, true);
         }
-        let art = Rect::new(r.x + 12., r.y + (r.h - 48.) / 2., 85., 48.);
+        let art = Rect::new(r.x + 6., r.y + (r.h - 48.) / 2., 85., 48.);
         thumbnail(c, art, self.covers.get(&j.id), j.state == Running);
         if matches!(j.state, Running | Done) {
             play(c, art, 24.);
         }
         let x = art.x + art.w + 12.;
-        let mut end = r.x + r.w - 12.;
+        let mut end = r.x + r.w - 6.;
         if j.state == Failed
             && let Some((name, hit)) = primary(j)
         {
@@ -1180,7 +1213,7 @@ impl View {
                 c,
                 [end, r.y + (r.h - 24.) / 2.],
                 true,
-                Kind::Small,
+                Kind::Line,
                 name,
                 hit,
                 text,
@@ -1207,7 +1240,7 @@ impl View {
                 place(36.),
                 row_progress::node::PROGRESS,
                 j,
-                |c| row_progress::draw_with_layout(c, size, &inputs, [MEDIUM], text),
+                |c| row_progress::draw_with_layout(c, size, &inputs, [MEDIUM, REGULAR], text),
             );
         } else if j.state == Failed {
             let (detail, ..) = trouble(j);
@@ -1221,11 +1254,9 @@ impl View {
         } else if j.state == Done {
             let [x, y] = place(36.);
             let mut available = end - x;
-            if !selected {
-                let mut icon = Canvas::new();
-                check::draw_selection(&mut icon);
-                c.append_at(icon, [x, y + 2.]);
-            }
+            let mut icon = Canvas::new();
+            check::draw_selection(&mut icon);
+            c.append_at(icon, [x, y + 1.]);
             if (selected || !self.preview)
                 && let Some(time) = j.finished
             {
@@ -1237,15 +1268,9 @@ impl View {
                 c.text(date.align(Align::End, Align::Start));
                 available -= width + 16.;
             }
-            let inset = if selected { 0. } else { 20. };
+            let inset = 17.;
             let line = Rect::new(x + inset, y, available - inset, 18.);
-            c.text(label(
-                line,
-                &title,
-                if selected { PRIMARY } else { SUCCESS },
-                14.,
-                MEDIUM,
-            ));
+            c.text(label(line, &title, PRIMARY, 14., MEDIUM));
             let format = format(j).and_then(|f| f.split(' ').next().map(str::to_owned));
             let size = self.sizes.get(&j.id).copied().map(bytes);
             let detail = join(&[size, format, Some(host(j))]);
@@ -1968,6 +1993,7 @@ enum Kind {
     Accent,
     Neutral,
     Small,
+    Line,
 }
 fn artwork_shadow(c: &mut Canvas, art: Rect) {
     c.shape(Shape::rect(art).shadow(Shadow::inner(hexa(0x000000a8), [1., 1.], 9.8)));
