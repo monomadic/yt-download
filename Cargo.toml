@@ -30,10 +30,14 @@ path = "ui/main.rs"
 required-features = ["ui"]
 
 [features]
-ui = ["dep:libloading", "dep:figleaf", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
+ui = ["dep:libloading", "dep:dock-update", "dep:figleaf", "dep:objc2", "dep:objc2-foundation", "dep:objc2-app-kit", "dep:winit", "dep:wgpu", "dep:pollster", "dep:png"]
 
 [dependencies.libloading]
 version = "0.8"
+optional = true
+[dependencies.dock-update]
+git = "https://github.com/monomadic/dock-update"
+rev = "e4b1058600972a3386213063e96f8e42325a3c1a"
 optional = true
 [dependencies.figleaf]
 git = "https://github.com/monomadic/figleaf"

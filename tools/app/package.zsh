@@ -31,7 +31,9 @@ check_target() {
     [[ -d "$app" && ! -L "$app" &&
        "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist" 2>/dev/null)" == "$identifier" ]] ||
         fail "Refusing to replace $app"
-    /usr/bin/osascript -l JavaScript tools/app/check-running.js "$app"
+    # Update in the Dock menu runs from the app it replaces, and restarts it afterwards.
+    [[ -n "${DOCK_UPDATE:-}" ]] ||
+        /usr/bin/osascript -l JavaScript tools/app/check-running.js "$app"
 }
 
 mkdir -p "$out"
@@ -86,6 +88,7 @@ plutil -insert CFBundleIconFile -string AppIcon.icns "$plist"
 plutil -insert LSEnvironment -dictionary "$plist"
 plutil -insert LSEnvironment.PATH -string "$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" "$plist"
 plutil -lint "$plist"
+"$BUNDLER" --dock-tile "$stage/$name.app"
 codesign --force --sign - "$stage/$name.app"
 codesign --verify --strict "$stage/$name.app"
 publish "$out"

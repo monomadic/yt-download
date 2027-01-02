@@ -300,6 +300,12 @@ release in `/Applications/yt-download.app`. Run `cargo bundle` without
 flags to build only. Press Command-B again after each upgrade to update
 the standalone native helper.
 
+**Update** in the Dock menu, or in the yt-download menu, runs the same command in
+`~/src/yt-download`, shows its progress, then quits the app and opens the new copy. It builds
+the checkout as it is, without pulling. The Dock menu has it while the app is closed too. The
+output goes to `~/Library/Logs/yt-download-update.log`
+([dock-update](https://github.com/monomadic/dock-update)).
+
 ### Cookie Jar
 
 With Cookie Jar selected, one send copies the site's cookies from the clicked

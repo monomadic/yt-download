@@ -1,5 +1,5 @@
-//! The View menu, and the menu a right click on a download opens.
-use crate::view::Hit;
+//! The View menu, Update, and the menu a right click on a download opens.
+use crate::{updates::UPDATES, view::Hit};
 use objc2::{
     ClassType, DeclaredClass, declare_class, msg_send, msg_send_id,
     mutability::MainThreadOnly,
@@ -40,6 +40,10 @@ declare_class!(
         type Ivars = Ivars;
     }
     unsafe impl Menus {
+        #[method(update:)]
+        fn update(&self, _sender: Option<&AnyObject>) {
+            UPDATES.start(0);
+        }
         #[method(history:)]
         fn history(&self, _sender: Option<&AnyObject>) {
             self.send(Hit::History);
@@ -113,13 +117,19 @@ impl Menus {
             item
         }
     }
-    /// Put View after the app's own menu.
+    /// Put View after the app's own menu, and Update below About in that one.
     pub fn add_to_menu(&self) {
         let mtm = MainThreadMarker::from(self);
         // SAFETY: AppKit's menus, used on the main thread.
         let Some(bar) = (unsafe { NSApplication::sharedApplication(mtm).mainMenu() }) else {
             return;
         };
+        // SAFETY: as above.
+        if let Some(menu) = unsafe { bar.itemAtIndex(0).and_then(|i| i.submenu()) } {
+            let update = self.item("Update", sel!(update:), ns_string!(""));
+            // SAFETY: as above.
+            unsafe { menu.insertItem_atIndex(&update, 1) };
+        }
         let history = self.item("History", sel!(history:), ns_string!("y"));
         // SAFETY: as above.
         let menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("View")) };

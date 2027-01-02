@@ -1,7 +1,12 @@
 [package]
 name = "local-bundler"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 publish = false
+
+[dependencies.dock-update]
+git = "https://github.com/monomadic/dock-update"
+rev = "e4b1058600972a3386213063e96f8e42325a3c1a"
+default-features = false
 
 [workspace]

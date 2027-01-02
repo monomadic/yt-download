@@ -11,6 +11,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod titlebar;
+mod updates;
 mod view;
 use anyhow::Result;
 use controller::{Last, Settle, Task, Update};
@@ -560,6 +561,7 @@ fn tool_path(path: &OsStr, home: Option<PathBuf>) -> OsString {
     std::env::join_paths(dirs).unwrap_or_else(|_| path.into())
 }
 fn main() -> Result<()> {
+    updates::UPDATES.run_if_requested();
     let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into());
     // SAFETY: nothing else is running yet.
     unsafe { std::env::set_var("PATH", tool_path(&path, browser::home().ok())) };
@@ -591,7 +593,9 @@ fn main() -> Result<()> {
     thread::spawn(move || controller::control(manager, tasks, updates));
     let preferences = Preferences::new(settings, tx.clone());
     let (choices, chosen) = mpsc::channel();
-    EventLoop::new()?.run_app(&mut App {
+    let events = EventLoop::new()?;
+    updates::UPDATES.add_to_dock_menu();
+    events.run_app(&mut App {
         view,
         window: None,
         gpu: None,

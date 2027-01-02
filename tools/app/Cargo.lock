@@ -3,5 +3,13 @@
 version = 4
 
 [[package]]
+name = "dock-update"
+version = "0.1.0"
+source = "git+https://github.com/monomadic/dock-update?rev=e4b1058600972a3386213063e96f8e42325a3c1a#e4b1058600972a3386213063e96f8e42325a3c1a"
+
+[[package]]
 name = "local-bundler"
 version = "0.1.0"
+dependencies = [
+ "dock-update",
+]

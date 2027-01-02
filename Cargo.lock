@@ -409,6 +409,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dock-update"
+version = "0.1.0"
+source = "git+https://github.com/monomadic/dock-update?rev=e4b1058600972a3386213063e96f8e42325a3c1a#e4b1058600972a3386213063e96f8e42325a3c1a"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2931,6 +2939,7 @@ dependencies = [
  "anyhow",
  "blake3",
  "cc",
+ "dock-update",
  "figleaf",
  "frontload",
  "frontload-containers",
