@@ -46,9 +46,9 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     // Transfer / Speed [33:743]
     let node_1 = tree.add(node_0, Node::row().size([600.0, 28.0]).width(Sizing::Fill).height(Sizing::Hug).gap(16.0).align(LayoutAlign::Min, LayoutAlign::Baseline));
     // Transfer / Speed / 8.4 MB/s [33:744]
-    let node_2 = tree.add(node_1, Node::fixed([526.0, 28.0]).width(Sizing::Fill).height(Sizing::Hug).measure_baseline());
+    let node_2 = tree.add(node_1, Node::fixed([530.0, 28.0]).width(Sizing::Fill).height(Sizing::Hug).measure_baseline());
     // Transfer / Speed / 2 min left [33:745]
-    let node_3 = tree.add(node_1, Node::fixed([58.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug).measure_baseline());
+    let node_3 = tree.add(node_1, Node::fixed([54.0, 18.0]).width(Sizing::Hug).height(Sizing::Hug).measure_baseline());
     // Transfer / Progress [33:746]
     let node_4 = tree.add(node_0, Node::fixed([600.0, 6.0]).width(Sizing::Fill));
     // Transfer / Progress / Fill [I33:746;22:26]
@@ -59,8 +59,8 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     let node_7 = tree.add(node_6, Node::fixed([556.0, 16.0]).width(Sizing::Fill).height(Sizing::Hug));
     // Transfer / Size / 68% [33:749]
     let node_8 = tree.add(node_6, Node::fixed([28.0, 16.0]).width(Sizing::Hug).height(Sizing::Hug));
-    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.s).font(fonts[0]).size(22.0, 28.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 526.0, 28.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start);
-    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs._2_min_left).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 58.0, 18.0)).wrap().align(figleaf::paint::Align::Start, figleaf::paint::Align::Start);
+    let text_2 = Text::rich(vec![figleaf::text::TextRun::new(inputs.s).font(fonts[0]).size(22.0, 28.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 530.0, 28.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start);
+    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs._2_min_left).font(fonts[1]).size(12.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 54.0, 18.0)).wrap().align(figleaf::paint::Align::Start, figleaf::paint::Align::Start);
     let text_7 = Text::rich(vec![figleaf::text::TextRun::new(inputs._412_of_606_mb).font(fonts[1]).size(12.0, 16.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 556.0, 16.0)).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1);
     let text_8 = Text::rich(vec![figleaf::text::TextRun::new(inputs._68).font(fonts[2]).size(12.0, 16.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 28.0, 16.0)).wrap();
     let solved = tree.solve_measured_with_baselines(size, |node, width| {
@@ -91,13 +91,13 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     canvas.text(Text::new(inputs.s, Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h)).font(fonts[0]).size(22.0, 28.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().text_truncation(figleaf::text::TextTruncation::Ending).max_lines(1).transform(Transform::translation(boxes[2].x, boxes[2].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-secondary [VariableID:21:11] (mode 21:0) = {"r":0.686274528503418,"g":0.6941176652908325,"b":0.7411764860153198,"a":1}
     // Transfer / Speed / 2 min left [33:745]
-    canvas.text(Text::new(inputs._2_min_left, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[1]).size(13.0, 18.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
+    canvas.text(Text::new(inputs._2_min_left, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[1]).size(12.0, 18.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color: color/track [VariableID:21:9] (mode 21:0) = {"r":0.29019609093666077,"g":0.29411765933036804,"b":0.3333333432674408,"a":1}
     // Transfer / Progress [33:746]
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).radii([0.0, 6.0, 6.0, 0.0]).fill([0.2901961, 0.29411766, 0.33333334, 1.0]).transform(Transform::translation(boxes[4].x, boxes[4].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));
-    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9666666388511658,"g":1,"b":0,"a":1}
+    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9647058844566345,"g":1,"b":0,"a":1}
     // Transfer / Progress / Fill [I33:746;22:26]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[5].w, boxes[5].h)).radii([6.0, 0.0, 0.0, 6.0]).fill([0.96666664, 1.0, 0.0, 1.0]).shadow(Shadow::drop([0.96666664, 1.0, 0.0, 1.0], [3.0, 0.0], 3.0).spread(0.0)).transform(Transform::translation(boxes[5].x, boxes[5].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), [0.0, 6.0, 6.0, 0.0]).transform(Transform::translation(boxes[4].x, boxes[4].y))));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[5].w, boxes[5].h)).radii([6.0, 0.0, 0.0, 6.0]).fill([0.9647059, 1.0, 0.0, 1.0]).shadow(Shadow::drop([0.96666664, 1.0, 0.0, 1.0], [3.0, 0.0], 3.0).spread(0.0)).transform(Transform::translation(boxes[5].x, boxes[5].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h), [0.0, 6.0, 6.0, 0.0]).transform(Transform::translation(boxes[4].x, boxes[4].y))));
     // Resolved binding: node.itemSpacing: space/space-16 [VariableID:21:22] (mode 21:0) = 16
     // Transfer / Size [33:747]
     canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[6].w, boxes[6].h)).transform(Transform::translation(boxes[6].x, boxes[6].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h), [0.0, 0.0, 0.0, 0.0]).transform(Transform::translation(boxes[0].x, boxes[0].y))));

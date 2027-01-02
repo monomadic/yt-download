@@ -30,6 +30,6 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: Option<[f32; 2]>) -> Result<[
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-row [VariableID:21:27] (mode 21:0) = 10
     // Resolved binding: strokes[0].color: color/tint [VariableID:77:1865] (mode 21:0) = {"r":0.7981511950492859,"g":0.6368895769119263,"b":0.9952486753463745,"a":0.6800000071525574}
     // State=Downloading, Highlight=Selected [22:47]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([10.0, 10.0, 10.0, 10.0]).fill([1.0, 1.0, 1.0, 0.09]).strokes([0.5, 0.5, 0.5, 0.5], [0.7981512, 0.6368896, 0.9952487, 0.68], StrokeAlign::Inside).stroke_cap(StrokeCap::Butt).stroke_join(StrokeJoin::Miter).stroke_miter_limit(4.0).dash_pattern(vec![2.0, 2.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([10.0, 10.0, 10.0, 10.0]).fill([1.0, 1.0, 1.0, 0.04]).strokes([0.5, 0.5, 0.5, 0.5], [0.7981512, 0.6368896, 0.9952487, 0.68], StrokeAlign::Inside).stroke_cap(StrokeCap::Butt).stroke_join(StrokeJoin::Miter).stroke_miter_limit(4.0).dash_pattern(vec![2.0, 2.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
     Ok(boxes)
 }

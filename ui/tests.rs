@@ -663,7 +663,7 @@ fn figma_queue_uses_tinted_states_and_compact_row_geometry() {
                     let r = s.transform.bounds(s.rect);
                     if r.w == width - 16. && r.h == 62. {
                         if let Some(Paint::Solid(color)) = s.fills.first() {
-                            selection |= *color == [1., 1., 1., 0.09];
+                            selection |= *color == [1., 1., 1., 0.04];
                             failure |= *color == [1., 0., 0., 0.15];
                         }
                     }
@@ -694,4 +694,31 @@ fn figma_queue_uses_tinted_states_and_compact_row_geometry() {
             "width={width}: selection={selection} failure={failure} retry={retry} status={status} finished={finished}"
         );
     }
+}
+
+#[test]
+fn only_the_selected_or_hovered_row_has_a_glowing_bar() {
+    use figleaf::{Paint, hex, paint::Item};
+    let (mut v, mut text) = view(&[State::Running, State::Running, State::Running]);
+    v.cursor = Some(1);
+    let third = places(&mut v, &mut text, QUEUE, Hit::Select(3));
+    v.mouse = third[third.len() / 2];
+    let frame = v.draw(QUEUE[0], QUEUE[1], &mut text);
+    let mut bars: Vec<(f32, bool)> = frame
+        .live
+        .items()
+        .iter()
+        .filter_map(|item| {
+            let Item::Shape(s) = item else { return None };
+            let r = s.transform.bounds(s.rect);
+            let accent = hex(0xf6ff00);
+            let bar = r.h == 10.
+                && matches!(s.fills.first(), Some(Paint::Solid(c))
+                    if c.iter().zip(accent).all(|(a, b)| (a - b).abs() < 0.01));
+            bar.then_some((r.y, !s.shadows.is_empty()))
+        })
+        .collect();
+    bars.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let glow: Vec<bool> = bars.iter().map(|(_, glow)| *glow).collect();
+    assert_eq!(glow, [true, false, true]);
 }

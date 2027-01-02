@@ -412,12 +412,14 @@ fn label(r: Rect, s: &str, color: u32, size: f32, font: usize) -> Text {
         .max_lines(1)
         .text_truncation(TextTruncation::Ending)
 }
-/// Resize the exported sample fill, keeping its shadow and track clip.
+/// Resize the exported sample fill, keeping its track clip. Its glow is for the
+/// row under the pointer or selected, and the preview. Paused never glows.
 fn transfer_progress<const N: usize>(
     c: &mut Canvas,
     at: [f32; 2],
     track: usize,
     job: &Snapshot,
+    glow: bool,
     draw: impl FnOnce(&mut Canvas) -> Result<[Rect; N], Error>,
 ) {
     let mut piece = Canvas::new();
@@ -433,6 +435,8 @@ fn transfer_progress<const N: usize>(
             shape.rect.w = width;
             if job.state == Paused {
                 shape.fills = vec![Paint::Solid(hex(SECONDARY))];
+            }
+            if !glow || job.state == Paused {
                 shape.shadows.clear();
             }
         }
@@ -851,7 +855,7 @@ impl View {
             .sum();
         if total > 0. {
             let r = Rect::new(w - 264., 17., 200., 18.);
-            let t = label(r, &speed(total), SECONDARY, 13., MEDIUM);
+            let t = label(r, &speed(total), SECONDARY, 14., MEDIUM);
             progress
                 .unwrap_or(c)
                 .text(t.align(Align::End, Align::Start));
@@ -1007,7 +1011,7 @@ impl View {
         let b = self.button(c, end, true, Kind::Small, "Dismiss", Hit::Dismiss, text);
         let line = Rect::new(20., r.y + 11., b.x - 36., 18.);
         let message = self.message.clone();
-        c.text(label(line, &message, PRIMARY, 13., REGULAR));
+        c.text(label(line, &message, PRIMARY, 12., REGULAR));
     }
     fn empty(&mut self, c: &mut Canvas, r: Rect, text: &mut dyn Backend) {
         let y = r.y + r.h / 2. - 43.;
@@ -1025,7 +1029,7 @@ impl View {
                 18.,
                 "You can also send videos from your browser with the extension.",
                 SECONDARY,
-                13.,
+                12.,
                 REGULAR,
             ),
         ] {
@@ -1240,6 +1244,7 @@ impl View {
                 place(36.),
                 row_progress::node::PROGRESS,
                 j,
+                selected || self.contains(r),
                 |c| row_progress::draw_with_layout(c, size, &inputs, [MEDIUM, REGULAR], text),
             );
         } else if j.state == Failed {
@@ -1609,7 +1614,7 @@ impl View {
                     _68: &percent,
                 };
                 let fonts = [SEMIBOLD, REGULAR, MEDIUM];
-                transfer_progress(c, [body.x, y], transfer::node::PROGRESS, &j, |c| {
+                transfer_progress(c, [body.x, y], transfer::node::PROGRESS, &j, true, |c| {
                     transfer::draw_with_layout(c, [Some(body.w), None], &inputs, fonts, text)
                 });
                 y += 66. + gap;
@@ -1628,9 +1633,9 @@ impl View {
             Failed => {
                 let (reason, advice, sign_in) = trouble(&j);
                 let line = Rect::new(body.x, y, body.w, 18.);
-                c.text(label(line, &reason, DANGER, 13., MEDIUM));
+                c.text(label(line, &reason, DANGER, 14., MEDIUM));
                 let line = Rect::new(body.x, y + 22., body.w, 18.);
-                c.text(label(line, &advice, SECONDARY, 13., REGULAR));
+                c.text(label(line, &advice, SECONDARY, 12., REGULAR));
                 y += 40. + gap;
                 let with = |b| Hit::Control(j.id, Action::RetryWithBrowser(b));
                 let buttons: Vec<(Kind, String, Hit)> = if sign_in && self.browsers {
@@ -1708,7 +1713,7 @@ impl View {
                     }
                 };
                 let line = Rect::new(body.x, y, body.w, 18.);
-                c.text(label(line, note, SECONDARY, 13., REGULAR));
+                c.text(label(line, note, SECONDARY, 12., REGULAR));
                 y += 18. + gap;
                 fact(c, [body.x, y, body.w], "Saving to", &saved_in(&j));
                 y += 16. + gap;
@@ -1879,7 +1884,7 @@ impl View {
         }
         let color = if on || hover { PRIMARY } else { SECONDARY };
         let r = Rect::new(x + 38., y + 6., 220., 18.);
-        c.text(label(r, "Always choose this quality", color, 13., REGULAR));
+        c.text(label(r, "Always choose this quality", color, 12., REGULAR));
     }
     fn add(&mut self, c: &mut Canvas, r: Rect, mut a: Adding, text: &mut dyn Backend) -> Adding {
         let site = a.host.strip_prefix("www.").unwrap_or(&a.host).to_owned();

@@ -41,7 +41,7 @@ pub fn selection_layout(size: [Option<f32>; 2], inputs: &Inputs, fonts: [usize; 
     let node_3 = tree.add(node_0, Node::fixed([453.0, 18.0]).width(Sizing::Fill).height(Sizing::Hug));
     // Chosen=On / Size [32:647]
     let node_4 = tree.add(node_0, Node::fixed([45.0, 16.0]).width(Sizing::Hug).height(Sizing::Hug));
-    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.name).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 453.0, 18.0)).wrap();
+    let text_3 = Text::rich(vec![figleaf::text::TextRun::new(inputs.name).font(fonts[0]).size(12.0, 18.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 453.0, 18.0)).wrap();
     let text_4 = Text::rich(vec![figleaf::text::TextRun::new(inputs.size).font(fonts[0]).size(12.0, 16.0).letter_spacing(0.0)], Rect::new(0.0, 0.0, 45.0, 16.0)).wrap();
     let solved = tree.solve_measured(size, |node, width| {
         if node == node_3 { return text_3.measure(backend, width).map(Some); }
@@ -60,18 +60,17 @@ pub fn draw_with_layout(canvas: &mut Canvas, size: [Option<f32>; 2], inputs: &In
     let boxes = selection_layout(size, inputs, fonts, backend)?;
     // Resolved binding: node.itemSpacing, node.paddingLeft, node.paddingRight: space/space-12 [VariableID:21:21] (mode 21:0) = 12
     // Resolved binding: node.topLeftRadius, node.topRightRadius, node.bottomLeftRadius, node.bottomRightRadius: radius/radius-control [VariableID:21:26] (mode 21:0) = 7
-    // Resolved binding: fills[0].color: color/surface-field [VariableID:21:6] (mode 21:0) = {"r":0.10980392247438431,"g":0.12156862765550613,"b":0.13333334028720856,"a":1}
     // Chosen=On [32:643]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.10980392, 0.12156863, 0.13333334, 1.0]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
-    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9666666388511658,"g":1,"b":0,"a":1}
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[0].w, boxes[0].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([1.0, 1.0, 1.0, 0.13]).transform(Transform::translation(boxes[0].x, boxes[0].y)));
+    // Resolved binding: fills[0].color: color/accent [VariableID:21:13] (mode 21:0) = {"r":0.9647058844566345,"g":1,"b":0,"a":1}
     // Chosen=On / Mark [32:644]
-    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.96666664, 1.0, 0.0, 1.0]).transform(Transform::translation(boxes[1].x, boxes[1].y)));
+    canvas.shape(Shape::rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h)).radii([7.0, 7.0, 7.0, 7.0]).fill([0.9647059, 1.0, 0.0, 1.0]).transform(Transform::translation(boxes[1].x, boxes[1].y)));
     // Resolved binding: fills[0].color: color/on-accent [VariableID:21:15] (mode 21:0) = {"r":0.10196078568696976,"g":0.03921568766236305,"b":0,"a":1}
     // Chosen=On / Mark / Dot [32:645]
     canvas.shape(Shape::ellipse(Rect::new(0.0, 0.0, boxes[2].w, boxes[2].h)).fill([0.101960786, 0.039215688, 0.0, 1.0]).transform(Transform::translation(boxes[2].x, boxes[2].y)).intersect_clip(Clip::rounded_rect(Rect::new(0.0, 0.0, boxes[1].w, boxes[1].h), [7.0, 7.0, 7.0, 7.0]).transform(Transform::translation(boxes[1].x, boxes[1].y))));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-primary [VariableID:21:10] (mode 21:0) = {"r":0.9647058844566345,"g":0.9647058844566345,"b":0.9843137264251709,"a":1}
     // Chosen=On / Name [32:646]
-    canvas.text(Text::new(inputs.name, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[0]).size(13.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)));
+    canvas.text(Text::new(inputs.name, Rect::new(0.0, 0.0, boxes[3].w, boxes[3].h)).font(fonts[0]).size(12.0, 18.0).letter_spacing(0.0).color([0.9647059, 0.9647059, 0.9843137, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[3].x, boxes[3].y)));
     // Resolved binding: fills[0].color, text.runs[0].fills[0].color: color/text-secondary [VariableID:21:11] (mode 21:0) = {"r":0.686274528503418,"g":0.6941176652908325,"b":0.7411764860153198,"a":1}
     // Chosen=On / Size [32:647]
     canvas.text(Text::new(inputs.size, Rect::new(0.0, 0.0, boxes[4].w, boxes[4].h)).font(fonts[0]).size(12.0, 16.0).letter_spacing(0.0).color([0.6862745, 0.69411767, 0.7411765, 1.0]).align(figleaf::paint::Align::Start, figleaf::paint::Align::Start).wrap().transform(Transform::translation(boxes[4].x, boxes[4].y)));
